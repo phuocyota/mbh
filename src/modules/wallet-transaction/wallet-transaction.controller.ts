@@ -24,15 +24,18 @@ import { WalletTransactionService } from './wallet-transaction.service';
 import { CreateWalletTransactionDto } from './dto/create-wallet-transaction.dto';
 import { WalletTransactionDto } from './dto/wallet-transaction.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import { Roles } from '../../common/decorator/roles.decorator';
+import { UserType } from '../../common/enum/user-type.enum';
 
 @ApiTags('Wallet Transactions')
 @ApiBearerAuth()
 @Controller('wallet-transactions')
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class WalletTransactionController {
   constructor(private walletTransactionService: WalletTransactionService) {}
 
   @Get()
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all wallet transactions' })
   @ApiResponse({
     status: 200,
@@ -73,6 +76,7 @@ export class WalletTransactionController {
   }
 
   @Post()
+  @Roles(UserType.ADMIN)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create new wallet transaction' })
   @ApiResponse({
@@ -87,6 +91,7 @@ export class WalletTransactionController {
   }
 
   @Put(':id')
+  @Roles(UserType.ADMIN)
   @ApiOperation({ summary: 'Update wallet transaction' })
   @ApiParam({ name: 'id', description: 'Wallet Transaction ID' })
   @ApiResponse({
@@ -109,6 +114,7 @@ export class WalletTransactionController {
   }
 
   @Delete(':id')
+  @Roles(UserType.ADMIN)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete wallet transaction' })
   @ApiParam({ name: 'id', description: 'Wallet Transaction ID' })

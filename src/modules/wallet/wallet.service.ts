@@ -132,12 +132,14 @@ export class WalletService extends BaseService<Wallet> {
     note?: string,
     fundId?: string,
     paymentMethod: DebtCollectionPaymentMethod = 'CASH',
+    externalRef?: string,
   ): Promise<TopupResult> {
     if (amount <= 0) {
       throw new BadRequestException('Số tiền nạp phải lớn hơn 0');
     }
 
     const auditUserId = this.toUuidOrNull(createdBy);
+    let alreadyProcessed = false;
 
     const result = await this.walletRepository.manager.transaction(
       async (manager) => {
@@ -155,6 +157,25 @@ export class WalletService extends BaseService<Wallet> {
           throw new NotFoundException(
             ERROR_MESSAGES.NOT_FOUND_WITH_ID('Customer', customerId),
           );
+        }
+
+        // Phải kiểm tra sau khi khóa khách hàng: cổng thanh toán có thể báo
+        // cùng một giao dịch nhiều lần đồng thời.
+        const processed = externalRef
+          ? await walletTransactionRepository.findOne({
+              where: { externalRef },
+            })
+          : null;
+        if (processed) {
+          alreadyProcessed = true;
+          return {
+            walletId: processed.walletId,
+            customerId: processed.customerId,
+            amount: Number(processed.amount),
+            balanceBefore: Number(processed.balanceBefore),
+            balanceAfter: Number(processed.balanceAfter),
+            transactionId: processed.id,
+          };
         }
 
         let wallet = await walletRepository.findOne({
@@ -183,8 +204,6 @@ export class WalletService extends BaseService<Wallet> {
         wallet.balance = balanceAfter;
         wallet.updatedBy = auditUserId;
         await walletRepository.save(wallet);
-        const recoveredDebtAmount =
-          Math.max(0, -balanceBefore) - Math.max(0, -balanceAfter);
 
         const tx = walletTransactionRepository.create({
           walletId: wallet.id,
@@ -195,39 +214,37 @@ export class WalletService extends BaseService<Wallet> {
           balanceAfter,
           refType: WALLET_TRANSACTION_REF_TYPE.MANUAL,
           reasonCode: DEFERRED_PAYMENT_REASON_CODE,
+          externalRef,
           note,
           createdBy: auditUserId,
         });
         const savedTx = await walletTransactionRepository.save(tx);
 
-        if (recoveredDebtAmount > 0) {
-          const branchId = await this.resolveCustomerBranchId(
-            manager,
+        // Mỗi lần nạp luôn có đúng 1 phiếu thu cho toàn bộ số tiền (Có 131).
+        const branchId = await this.resolveCustomerBranchId(
+          manager,
+          customerId,
+        );
+        await this.financeService.createMoneyVoucher(
+          {
+            type: MONEY_VOUCHER_TYPE.RECEIPT,
+            branchId,
+            fundId,
+            amount: topupAmount,
             customerId,
-          );
-          const reasonCode =
-            paymentMethod === 'BANK'
-              ? BANK_DEBT_CLEARANCE_REASON_CODE
-              : CASH_DEBT_CLEARANCE_REASON_CODE;
-
-          await this.financeService.createMoneyVoucher(
-            {
-              type: MONEY_VOUCHER_TYPE.RECEIPT,
-              branchId,
-              fundId,
-              amount: recoveredDebtAmount,
-              customerId,
-              purpose: ACCOUNTING_PURPOSE.CUSTOMER_DEBT_COLLECTION,
-              reasonCode,
-              refType: ACCOUNTING_SOURCE_TYPE.WALLET_TRANSACTION,
-              refId: savedTx.id,
-              note:
-                note ||
-                `Thu tien cong no khach hang ${customer.customerCode || customer.fullName}`,
-            },
-            manager,
-          );
-        }
+            purpose: ACCOUNTING_PURPOSE.CUSTOMER_DEBT_COLLECTION,
+            reasonCode:
+              paymentMethod === 'BANK'
+                ? BANK_DEBT_CLEARANCE_REASON_CODE
+                : CASH_DEBT_CLEARANCE_REASON_CODE,
+            refType: ACCOUNTING_SOURCE_TYPE.WALLET_TRANSACTION,
+            refId: savedTx.id,
+            note:
+              note ||
+              `Thu tiền nạp ví khách hàng ${customer.customerCode || customer.fullName}`,
+          },
+          manager,
+        );
 
         return {
           walletId: wallet.id,
@@ -241,6 +258,7 @@ export class WalletService extends BaseService<Wallet> {
     );
 
     if (
+      !alreadyProcessed &&
       result.balanceBefore < 0 &&
       result.balanceAfter > result.balanceBefore
     ) {
@@ -250,6 +268,36 @@ export class WalletService extends BaseService<Wallet> {
       });
     }
     return result;
+  }
+
+  /** Gọi trước khi thu tiền qua cổng: thiếu điều kiện thì báo lỗi ngay. */
+  async assertCanTopupByBank(customerId: string): Promise<void> {
+    if (!this.toUuidOrNull(customerId)) {
+      throw new BadRequestException('customerId không hợp lệ');
+    }
+
+    const { manager } = this.walletRepository;
+    const customer = await manager
+      .getRepository(Customer)
+      .findOne({ where: { id: customerId } });
+    if (!customer) {
+      throw new NotFoundException(
+        ERROR_MESSAGES.NOT_FOUND_WITH_ID('Customer', customerId),
+      );
+    }
+
+    const wallet = await this.walletRepository.findOne({
+      where: { customerId },
+    });
+    if (wallet && wallet.status !== COMMON_STATUS.ACTIVE) {
+      throw new BadRequestException('Ví không ở trạng thái ACTIVE');
+    }
+
+    const branchId = await this.resolveCustomerBranchId(manager, customerId);
+    await this.financeService.assertReceiptFund(
+      branchId,
+      BANK_DEBT_CLEARANCE_REASON_CODE,
+    );
   }
 
   async repayDebtByCash(
@@ -425,7 +473,7 @@ export class WalletService extends BaseService<Wallet> {
   ): Promise<string> {
     const [customerBranch] = await manager.query(
       `
-        SELECT u.branch_id
+        SELECT COALESCE(c.branch_id, u.branch_id) AS branch_id
         FROM customers c
         LEFT JOIN users u ON u.id = c.user_id
         WHERE c.id = $1
@@ -444,74 +492,73 @@ export class WalletService extends BaseService<Wallet> {
     return branchId;
   }
 
-  async chargeForOrder(customerId: string, amount: number, orderId: string) {
+  async chargeForOrder(
+    customerId: string,
+    amount: number,
+    orderId: string,
+    manager?: EntityManager,
+  ) {
     if (amount <= 0) {
       return null;
     }
+    if (!manager) {
+      return this.walletRepository.manager.transaction((m) =>
+        this.chargeForOrder(customerId, amount, orderId, m),
+      );
+    }
 
-    // debtLimit is a fixed cap on total debt; transactions never change the cap.
-    return this.walletRepository.manager.transaction(async (manager) => {
-      const customerRepository = manager.getRepository(Customer);
-      const walletRepository = manager.getRepository(Wallet);
-      const walletTransactionRepository =
-        manager.getRepository(WalletTransaction);
+    // Ví được phép âm không giới hạn; debtLimit chỉ còn để hiển thị.
+    const customerRepository = manager.getRepository(Customer);
+    const walletRepository = manager.getRepository(Wallet);
+    const walletTransactionRepository =
+      manager.getRepository(WalletTransaction);
 
-      const customer = await customerRepository.findOne({
-        where: { id: customerId },
-        lock: { mode: 'pessimistic_write' },
-      });
-
-      if (!customer) {
-        throw new NotFoundException(
-          ERROR_MESSAGES.NOT_FOUND_WITH_ID('Customer', customerId),
-        );
-      }
-
-      let wallet = await walletRepository.findOne({
-        where: { customerId },
-        lock: { mode: 'pessimistic_write' },
-      });
-
-      if (!wallet) {
-        wallet = walletRepository.create({
-          customerId,
-          balance: 0,
-          status: COMMON_STATUS.ACTIVE,
-        });
-        wallet = await walletRepository.save(wallet);
-      }
-      if (wallet.status !== COMMON_STATUS.ACTIVE) {
-        throw new BadRequestException('Wallet is not active');
-      }
-
-      const balanceBefore = Number(wallet.balance);
-      const balanceAfter = balanceBefore - amount;
-      const debtAfter = Math.max(0, -balanceAfter);
-      const debtLimit = Math.min(Number(customer.debtLimit ?? 50000), 50000);
-      if (
-        !Number.isFinite(debtLimit) ||
-        debtLimit < 0 ||
-        debtAfter > debtLimit
-      ) {
-        throw new BadRequestException('Vượt quá tổng nợ cho phép');
-      }
-
-      wallet.balance = balanceAfter;
-      await walletRepository.save(wallet);
-
-      const tx = walletTransactionRepository.create({
-        walletId: wallet.id,
-        customerId,
-        type: WALLET_TRANSACTION_TYPE.PAYMENT,
-        amount,
-        balanceBefore,
-        balanceAfter,
-        refType: WALLET_TRANSACTION_REF_TYPE.ORDER,
-        refId: orderId,
-      });
-
-      return walletTransactionRepository.save(tx);
+    const customer = await customerRepository.findOne({
+      where: { id: customerId },
+      lock: { mode: 'pessimistic_write' },
     });
+
+    if (!customer) {
+      throw new NotFoundException(
+        ERROR_MESSAGES.NOT_FOUND_WITH_ID('Customer', customerId),
+      );
+    }
+
+    let wallet = await walletRepository.findOne({
+      where: { customerId },
+      lock: { mode: 'pessimistic_write' },
+    });
+
+    if (!wallet) {
+      wallet = walletRepository.create({
+        customerId,
+        balance: 0,
+        status: COMMON_STATUS.ACTIVE,
+      });
+      wallet = await walletRepository.save(wallet);
+    }
+    if (wallet.status !== COMMON_STATUS.ACTIVE) {
+      throw new BadRequestException('Wallet is not active');
+    }
+
+    const balanceBefore = Number(wallet.balance);
+    const balanceAfter = balanceBefore - amount;
+
+    wallet.balance = balanceAfter;
+    await walletRepository.save(wallet);
+
+    const tx = walletTransactionRepository.create({
+      walletId: wallet.id,
+      customerId,
+      type: WALLET_TRANSACTION_TYPE.PAYMENT,
+      amount,
+      balanceBefore,
+      balanceAfter,
+      refType: WALLET_TRANSACTION_REF_TYPE.ORDER,
+      refId: orderId,
+    });
+
+    return walletTransactionRepository.save(tx);
   }
 
   async refundToWallet(
@@ -575,15 +622,6 @@ export class WalletService extends BaseService<Wallet> {
       size: safeSize,
       total,
     };
-  }
-
-  async findMomoTopupByTransId(transId: string) {
-    return this.walletTransactionRepository.findOne({
-      where: {
-        type: WALLET_TRANSACTION_TYPE.TOPUP,
-        note: `Nap tien qua MoMo (GD: ${transId})`,
-      },
-    });
   }
 
   private toUuidOrNull(value?: string): string | undefined {

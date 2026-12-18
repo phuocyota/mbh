@@ -58,34 +58,6 @@ export class CouponService {
     return toPaginationResponse(data, total, pagination.page, pagination.size);
   }
 
-  async getBestAvailableCoupon(customerId: string) {
-    const now = new Date();
-    const coupons = await this.couponRepository.find({
-      where: { customerId, status: COUPON_STATUS.ACTIVE },
-      order: { reducePrice: 'DESC', createdAt: 'ASC' },
-    });
-
-    for (const coupon of coupons) {
-      if (coupon.expiresAt && now > coupon.expiresAt) {
-        await this.couponRepository.update(coupon.id, {
-          status: COUPON_STATUS.EXPIRED,
-        });
-        continue;
-      }
-
-      if (coupon.usedQuantity >= coupon.quantity) {
-        await this.couponRepository.update(coupon.id, {
-          status: COUPON_STATUS.USED,
-        });
-        continue;
-      }
-
-      return coupon;
-    }
-
-    return null;
-  }
-
   async validateAndUseCoupon(couponId: string, customerId: string) {
     const coupon = await this.getCouponById(couponId);
 

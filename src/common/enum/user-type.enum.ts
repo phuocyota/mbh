@@ -9,3 +9,16 @@ export enum UserType {
   TEACHER = 'TEACHER',
   STUDENT = 'STUDENT',
 }
+
+/** Vai trò được thu tiền: nạp ví, thu/gạch nợ, bán hàng tại quầy, lập phiếu hoàn. */
+export const CASH_COLLECTOR_ROLES = [
+  UserType.ADMIN,
+  UserType.MANAGER,
+  UserType.CASHIER,
+  UserType.STAFF,
+];
+
+/** Vai trò vận hành đơn; RolesGuard cho HEAD_CHEF kế thừa KITCHEN. */
+export const ORDER_OPERATOR_ROLES = [...CASH_COLLECTOR_ROLES, UserType.KITCHEN];
+
+export const FINANCE_APPROVER_ROLES = [UserType.ADMIN, UserType.MANAGER];

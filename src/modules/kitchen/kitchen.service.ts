@@ -1321,10 +1321,11 @@ export class KitchenService {
     return this.tickets.exist({ where: { orderId } });
   }
 
-  async orderForLegacyStockExport(order: any) {
+  async orderForLegacyStockExport(order: any, manager?: EntityManager) {
     const productIds = (order?.items || []).map((item: any) => item.productId);
     if (!productIds.length || !order?.branchId) return order;
-    const cookingProducts = await this.products.find({
+    const products = manager?.getRepository(Product) ?? this.products;
+    const cookingProducts = await products.find({
       where: { id: In(productIds), productType: 'FINISHED_GOOD' },
       select: ['id'],
     });
@@ -1341,7 +1342,8 @@ export class KitchenService {
       ).toLowerCase() === 'true';
     if (!recipeStockEnabled || !order?.branchId) return order;
     if (!order.items.length) return order;
-    const recipeRows = await this.recipes.find({
+    const recipes = manager?.getRepository(KitchenRecipe) ?? this.recipes;
+    const recipeRows = await recipes.find({
       where: {
         branchId: order.branchId,
         productId: In(productIds),

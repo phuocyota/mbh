@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { Payment } from '../../entities/payment.entity';
 import { BaseService } from '../../common/sql/base.service';
 import { PAYMENT_METHOD, PAYMENT_STATUS } from '../../common/constant/constant';
@@ -36,13 +36,18 @@ export class PaymentService extends BaseService<Payment> {
     return toPaginationResponse(data, total, pagination.page, pagination.size);
   }
 
-  async createSuccessPayment(paymentDto: any): Promise<Payment> {
-    const payment = this.paymentRepository.create({
+  async createSuccessPayment(
+    paymentDto: any,
+    manager?: EntityManager,
+  ): Promise<Payment> {
+    const paymentRepository =
+      manager?.getRepository(Payment) ?? this.paymentRepository;
+    const payment = paymentRepository.create({
       ...paymentDto,
       status: PAYMENT_STATUS.SUCCESS,
     } as Partial<Payment>);
 
-    return this.paymentRepository.save(payment);
+    return paymentRepository.save(payment);
   }
 
   async findSuccessfulByOrder(orderId: string): Promise<Payment[]> {

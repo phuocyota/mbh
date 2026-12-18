@@ -51,6 +51,7 @@ describe('WalletService credit flows', () => {
       save: jest.fn(async (value) => value),
     };
     const walletTransactionRepository = {
+      findOne: jest.fn().mockResolvedValue(null),
       create: jest.fn((value) => value),
       save: jest.fn().mockResolvedValue(savedTransaction),
     };
@@ -104,11 +105,13 @@ describe('WalletService credit flows', () => {
     const rootWalletRepository = {
       ...walletRepository,
       manager: {
+        ...manager,
         transaction: jest.fn(async (callback) => callback(manager)),
       },
     };
     const financeService = {
       createMoneyVoucher: jest.fn().mockResolvedValue({ id: 'voucher-id' }),
+      assertReceiptFund: jest.fn().mockResolvedValue(undefined),
     };
     const socketService = {
       emitCustomerDebtPaid: jest.fn(),
@@ -143,8 +146,13 @@ describe('WalletService credit flows', () => {
     [-45000, 5000, 50000, -50000],
     [10000, 60000, 50000, -50000],
     [10000, 10000, 0, 0],
+    [-45000, 5001, 50000, -50001],
+    [-65000, 5000, 50000, -70000],
+    [0, 1, 0, -1],
+    [10000, 60001, 50000, -50001],
+    [-50000, 1, 90000, -50001],
   ])(
-    'charges balance %s by %s within total cap %s',
+    'charges balance %s by %s regardless of debtLimit %s',
     async (balance, amount, cap, after) => {
       const context = createContext({ balance });
       context.customer.debtLimit = cap;
@@ -155,28 +163,8 @@ describe('WalletService credit flows', () => {
     },
   );
 
-  it.each([
-    [-45000, 5001, 50000],
-    [-65000, 5000, 50000],
-    [0, 1, 0],
-    [10000, 60001, 50000],
-    [-50000, 1, 90000],
-  ])(
-    'rejects balance %s charged by %s beyond cap %s without writing money',
-    async (balance, amount, cap) => {
-      const context = createContext({ balance });
-      context.customer.debtLimit = cap;
-      await expect(
-        context.service.chargeForOrder(customerId, amount, 'order-id'),
-      ).rejects.toThrow('Vượt quá tổng nợ cho phép');
-      expect(context.wallet.balance).toBe(balance);
-      expect(context.walletRepository.save).not.toHaveBeenCalled();
-      expect(context.walletTransactionRepository.save).not.toHaveBeenCalled();
-    },
-  );
-
   it.each(['CASH', 'BANK'] as const)(
-    'accepts partial repayment of 17000 by %s and allows borrowing back to 50000',
+    'accepts partial repayment of 17000 by %s and allows borrowing past 50000 again',
     async (paymentMethod) => {
       const context = createContext({ balance: -50000 });
       await context.service.clearCustomerDebt(
@@ -195,9 +183,8 @@ describe('WalletService credit flows', () => {
       );
       await context.service.chargeForOrder(customerId, 17000, 'order-id');
       expect(context.wallet.balance).toBe(-50000);
-      await expect(
-        context.service.chargeForOrder(customerId, 1, 'another-order'),
-      ).rejects.toThrow('Vượt quá tổng nợ cho phép');
+      await context.service.chargeForOrder(customerId, 1, 'another-order');
+      expect(context.wallet.balance).toBe(-50001);
       expect(context.customer.debtLimit).toBe(50000);
     },
   );
@@ -371,14 +358,100 @@ describe('WalletService credit flows', () => {
     expect(context.customerRepository.increment).not.toHaveBeenCalled();
     expect(context.customer.debtLimit).toBe(50000);
     expect(context.socketService.emitCustomerDebtPaid).toHaveBeenCalledTimes(1);
+    expect(context.financeService.createMoneyVoucher).toHaveBeenCalledTimes(1);
     expect(context.financeService.createMoneyVoucher).toHaveBeenCalledWith(
       expect.objectContaining({
-        amount: 30000,
+        amount: 50000,
         fundId,
         customerId,
       }),
       context.manager,
     );
+  });
+
+  it.each([
+    [-30000, 'CASH', 'TNBHTS'],
+    [0, 'CASH', 'TNBHTS'],
+    [10000, 'BANK', 'TNBHTS_BANK'],
+  ] as const)(
+    'creates exactly one full receipt when topping up balance %s by %s',
+    async (balance, method, reasonCode) => {
+      const context = createContext({ balance });
+      await context.service.topup(
+        customerId,
+        20000,
+        userId,
+        undefined,
+        undefined,
+        method,
+      );
+      expect(context.financeService.createMoneyVoucher).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(context.financeService.createMoneyVoucher).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'RECEIPT', amount: 20000, reasonCode }),
+        context.manager,
+      );
+    },
+  );
+
+  it('credits a gateway transaction only once and checks under the customer lock', async () => {
+    const context = createContext({ balance: -30000 });
+    const pay = () =>
+      context.service.topup(
+        customerId,
+        20000,
+        userId,
+        undefined,
+        undefined,
+        'BANK',
+        'MOMO:123',
+      );
+    await pay();
+    expect(context.walletTransactionRepository.create).toHaveBeenCalledWith(
+      expect.objectContaining({ externalRef: 'MOMO:123' }),
+    );
+    expect(
+      context.customerRepository.findOne.mock.invocationCallOrder[0],
+    ).toBeLessThan(
+      context.walletTransactionRepository.findOne.mock.invocationCallOrder[0],
+    );
+
+    context.walletTransactionRepository.findOne.mockResolvedValue({
+      id: 'first',
+      walletId: 'w',
+      customerId,
+      amount: '20000',
+      balanceBefore: '-30000',
+      balanceAfter: '-10000',
+    });
+    const repeated = await pay();
+    expect(repeated.transactionId).toBe('first');
+    expect(context.wallet.balance).toBe(-10000);
+    expect(context.financeService.createMoneyVoucher).toHaveBeenCalledTimes(1);
+    expect(context.socketService.emitCustomerDebtPaid).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a gateway topup up front when branch or fund is missing', async () => {
+    const context = createContext();
+    await context.service.assertCanTopupByBank(customerId);
+    expect(context.financeService.assertReceiptFund).toHaveBeenCalledWith(
+      branchId,
+      'TNBHTS_BANK',
+    );
+    context.financeService.assertReceiptFund.mockRejectedValueOnce(
+      new BadRequestException('no fund'),
+    );
+    await expect(
+      context.service.assertCanTopupByBank(customerId),
+    ).rejects.toThrow('no fund');
+    context.manager.query.mockResolvedValueOnce([{ branch_id: null }]);
+    await expect(
+      context.service.assertCanTopupByBank(customerId),
+    ).rejects.toThrow('chi nhánh');
+    await expect(
+      context.service.assertCanTopupByBank(undefined as any),
+    ).rejects.toThrow('customerId');
   });
 
   it('does not emit for a topup that does not repay debt', async () => {

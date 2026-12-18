@@ -1,10 +1,11 @@
-import { Entity, Column, ManyToOne, JoinColumn } from 'typeorm';
+import { Entity, Column, ManyToOne, JoinColumn, Index } from 'typeorm';
 import { BaseEntity } from '../common/sql/base.entity';
 import { Wallet } from './wallet.entity';
 import { Customer } from './customer.entity';
 import { User } from './user.entity';
 
 @Entity('wallet_transactions')
+@Index('UQ_wallet_transactions_external_ref', ['externalRef'], { unique: true })
 export class WalletTransaction extends BaseEntity {
   @Column('uuid', { name: 'wallet_id' })
   walletId: string;
@@ -32,6 +33,10 @@ export class WalletTransaction extends BaseEntity {
 
   @Column('varchar', { nullable: true, name: 'reason_code' })
   reasonCode: string;
+
+  /** Mã giao dịch phía cổng thanh toán, ví dụ MOMO:123; chống cộng tiền trùng. */
+  @Column('varchar', { nullable: true, name: 'external_ref' })
+  externalRef: string | null;
 
   @Column('text', { nullable: true })
   note: string;

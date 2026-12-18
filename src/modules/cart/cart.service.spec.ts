@@ -1,11 +1,14 @@
 jest.mock('../orders/order.service', () => ({ OrderService: class {} }));
-jest.mock('../coupon/coupon.service', () => ({ CouponService: class {} }));
+jest.mock('../orders/auto-debit-payment.service', () => ({
+  AutoDebitPaymentService: class {},
+}));
 jest.mock('../products/product.service', () => ({ ProductService: class {} }));
 jest.mock('../customer/customer.service', () => ({
   CustomerService: class {},
 }));
 
 import { CartService } from './cart.service';
+import { Cart, WalletTransaction } from '../../entities';
 import { PAYMENT_METHOD } from '../../common/constant/constant';
 
 describe('CartService authenticated branch', () => {
@@ -19,6 +22,7 @@ describe('CartService authenticated branch', () => {
       totalAmount: 15000,
       items: [
         {
+          id: 'item-id',
           productId: 'product-id',
           productName: 'Món',
           unitPrice: 15000,
@@ -26,7 +30,37 @@ describe('CartService authenticated branch', () => {
         },
       ],
     };
+    let storedItems: any[] = [...cart.items];
+    let charged = false;
+    let queue: Promise<unknown> = Promise.resolve();
+    const manager: any = {
+      // Giao dịch chạy tuần tự, giống khoá pessimistic_write trên dòng giỏ.
+      transaction: jest.fn((run) => {
+        const result = queue.then(() => run(manager));
+        queue = result.catch(() => undefined);
+        return result;
+      }),
+      findOne: jest.fn(async (entity) =>
+        entity === Cart ? { ...cart } : null,
+      ),
+      find: jest.fn(async () => [...storedItems]),
+      delete: jest.fn(async () => {
+        storedItems = [];
+      }),
+      update: jest.fn(),
+      exists: jest.fn(
+        async (entity) => entity === WalletTransaction && charged,
+      ),
+    };
+    const cartItemRepository = {
+      insert: jest.fn(async (items) => {
+        storedItems.push(...items);
+      }),
+      find: jest.fn(async () => [...storedItems]),
+    };
     const cartRepository = {
+      manager,
+      update: jest.fn(),
       findOne: jest.fn().mockResolvedValue(existing ? cart : null),
       create: jest.fn((value) => ({ id: cart.id, ...value })),
       save: jest.fn(async (value) => value),
@@ -37,16 +71,31 @@ describe('CartService authenticated branch', () => {
     const orderService = {
       createOrder: jest.fn(async (value) => ({ id: 'order-id', ...value })),
       updateStatus: jest.fn().mockResolvedValue({ id: 'order-id', branchId }),
+      processPayment: jest.fn(async () => {
+        charged = true;
+        return { id: 'payment-id' };
+      }),
+    };
+    const autoDebitPaymentService = {
+      payOrder: jest.fn().mockResolvedValue(null),
     };
     const service = new CartService(
       cartRepository as any,
-      {} as any,
+      cartItemRepository as any,
       {} as any,
       customerService as any,
       orderService as any,
-      {} as any,
+      autoDebitPaymentService as any,
     );
-    return { service, cart, cartRepository, customerService, orderService };
+    return {
+      service,
+      cart,
+      autoDebitPaymentService,
+      cartRepository,
+      customerService,
+      orderService,
+      getStoredItems: () => storedItems,
+    };
   };
 
   it('creates authenticated carts in the token branch', async () => {
@@ -72,10 +121,6 @@ describe('CartService authenticated branch', () => {
 
   it('uses the token branch for checkout even when the body and cart specify another branch', async () => {
     const c = createContext();
-    jest
-      .spyOn(c.service, 'getCart')
-      .mockResolvedValue({ ...c.cart, branchId: oldBranchId } as any);
-    jest.spyOn(c.service, 'clearCart').mockResolvedValue(undefined);
     await c.service.completeCart(
       'user-id',
       { branchId: oldBranchId, paymentMethod: PAYMENT_METHOD.CASH },
@@ -86,6 +131,73 @@ describe('CartService authenticated branch', () => {
       expect.objectContaining({ branchId }),
     );
   });
+
+  it('charges the full cart total by wallet without any coupon', async () => {
+    const c = createContext();
+    await c.service.completeCart('user-id', {}, 'STUDENT', branchId);
+    expect(c.orderService.processPayment).toHaveBeenCalledWith('order-id', {
+      method: PAYMENT_METHOD.WALLET,
+      amount: 15000,
+      customerId: 'customer-id',
+      createdBy: 'user-id',
+    });
+  });
+
+  it('debits the linked account instead of the wallet', async () => {
+    const c = createContext();
+    c.autoDebitPaymentService.payOrder.mockResolvedValue({
+      id: 'order-id',
+      autoDebit: { status: 'PENDING' },
+    });
+    const result = await c.service.completeCart(
+      'user-id',
+      {},
+      'STUDENT',
+      branchId,
+    );
+    expect(result.nextAction).toBe('WAITING_FOR_AUTO_DEBIT');
+    expect(c.orderService.processPayment).not.toHaveBeenCalled();
+    expect(c.getStoredItems()).toEqual([]);
+  });
+
+  it('charges the wallet once when checkout is submitted twice at the same time', async () => {
+    const c = createContext();
+    const checkout = () =>
+      c.service.completeCart('user-id', {}, 'STUDENT', branchId);
+    const results = await Promise.allSettled([checkout(), checkout()]);
+    expect(results.map((r) => r.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ]);
+    expect(c.orderService.createOrder).toHaveBeenCalledTimes(1);
+    expect(c.orderService.processPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not charge again on retry when a step after the charge failed', async () => {
+    const c = createContext();
+    c.orderService.updateStatus.mockRejectedValueOnce(new Error('kitchen'));
+    const checkout = () =>
+      c.service.completeCart('user-id', {}, 'STUDENT', branchId);
+    await expect(checkout()).rejects.toThrow('kitchen');
+    await expect(checkout()).rejects.toThrow('Cart is empty');
+    expect(c.orderService.processPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['createOrder', 'processPayment'] as const)(
+    'restores the cart when %s fails before the wallet is charged',
+    async (step) => {
+      const c = createContext();
+      c.orderService[step].mockRejectedValueOnce(new Error('failed'));
+      await expect(
+        c.service.completeCart('user-id', {}, 'STUDENT', branchId),
+      ).rejects.toThrow('failed');
+      expect(c.getStoredItems()).toEqual(c.cart.items);
+      expect(c.cartRepository.update).toHaveBeenCalledWith(
+        'cart-id',
+        expect.objectContaining({ itemCount: 1 }),
+      );
+    },
+  );
 
   it.each([undefined, null, ''])(
     'rejects missing token branch %s before accessing or writing data',

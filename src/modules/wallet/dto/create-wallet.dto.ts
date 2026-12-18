@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsUUID, IsOptional, IsNumber, Min } from 'class-validator';
+import { IsNotEmpty, IsUUID } from 'class-validator';
 
 export class CreateWalletDto {
   @ApiProperty({
@@ -9,14 +9,4 @@ export class CreateWalletDto {
   @IsNotEmpty()
   @IsUUID()
   customerId: string;
-
-  @ApiProperty({
-    description: 'Current balance',
-    example: 50000,
-    required: false,
-  })
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  balance?: number;
 }

@@ -20,16 +20,29 @@ import {
   ApiBody,
 } from '@nestjs/swagger';
 import { OrderService } from './order.service';
+import { AutoDebitPaymentService } from './auto-debit-payment.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import { Roles } from '../../common/decorator/roles.decorator';
+import {
+  CASH_COLLECTOR_ROLES,
+  FINANCE_APPROVER_ROLES,
+  ORDER_OPERATOR_ROLES,
+  UserType,
+} from '../../common/enum/user-type.enum';
 import { CancelOrderDto } from './dto/cancel-order.dto';
+import { CreateOrderDto, CreateOrderLineDto } from './dto/create-order.dto';
 import { ORDER_STATUS } from '../../common/constant/constant';
 
 @ApiTags('Orders')
 @ApiBearerAuth()
 @Controller('orders')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class OrderController {
-  constructor(private orderService: OrderService) {}
+  constructor(
+    private orderService: OrderService,
+    private autoDebitPaymentService: AutoDebitPaymentService,
+  ) {}
 
   private resolveBranchId(req: any, queryBranchId?: string) {
     return req.user?.branchId || queryBranchId;
@@ -130,10 +143,12 @@ export class OrderController {
   @ApiOperation({ summary: 'Create new order' })
   @ApiResponse({ status: 201, description: 'Order created' })
   @Post()
-  async createOrder(@Body() createOrderDto: any, @Req() req: any) {
-    return this.orderService.createOrder({
+  @Roles(...CASH_COLLECTOR_ROLES)
+  async createOrder(@Body() createOrderDto: CreateOrderDto, @Req() req: any) {
+    return this.autoDebitPaymentService.createPosOrder({
       ...createOrderDto,
-      createdBy: createOrderDto.createdBy ?? req.user?.userId,
+      branchId: this.resolveBranchId(req, createOrderDto.branchId),
+      createdBy: req.user.userId,
     });
   }
 
@@ -141,9 +156,10 @@ export class OrderController {
   @ApiParam({ name: 'id', description: 'Order ID' })
   @ApiResponse({ status: 201, description: 'Item added to order' })
   @Post(':id/items')
+  @Roles(...CASH_COLLECTOR_ROLES)
   async addItemToOrder(
     @Param('id') id: string,
-    @Body() createOrderItemDto: any,
+    @Body() createOrderItemDto: CreateOrderLineDto,
   ) {
     return this.orderService.addItemToOrder(id, createOrderItemDto);
   }
@@ -163,6 +179,7 @@ export class OrderController {
     description: 'A valid payment amount is required',
   })
   @Post(':id/receive-cash')
+  @Roles(...ORDER_OPERATOR_ROLES)
   async receiveCashPayment(
     @Param('id') id: string,
     @Body() paymentDto: any,
@@ -181,6 +198,7 @@ export class OrderController {
   @ApiParam({ name: 'id', description: 'Order ID' })
   @ApiResponse({ status: 200, description: 'Order status set to pending' })
   @Put(':id/pending')
+  @Roles(...ORDER_OPERATOR_ROLES)
   async setPending(@Param('id') id: string, @Req() req: any) {
     return this.orderService.updateStatus(
       id,
@@ -196,6 +214,7 @@ export class OrderController {
     description: 'Order status set to ready for pickup',
   })
   @Put(':id/ready-to-pickup')
+  @Roles(...ORDER_OPERATOR_ROLES)
   async setReadyToPickup(@Param('id') id: string, @Req() req: any) {
     return this.orderService.updateStatus(
       id,
@@ -208,6 +227,7 @@ export class OrderController {
   @ApiParam({ name: 'id', description: 'Order ID' })
   @ApiResponse({ status: 200, description: 'Order completed' })
   @Put(':id/done')
+  @Roles(...ORDER_OPERATOR_ROLES)
   async setDone(@Param('id') id: string, @Req() req: any) {
     return this.orderService.completeOrder(id, req.user?.userId);
   }
@@ -231,6 +251,7 @@ export class OrderController {
     description: 'Order marked as received by cashier',
   })
   @Put(':id/received')
+  @Roles(...ORDER_OPERATOR_ROLES)
   async confirmReceivedByCashier(@Param('id') id: string, @Req() req: any) {
     return this.orderService.confirmReceivedByCashier(id, req.user?.userId);
   }
@@ -245,6 +266,9 @@ export class OrderController {
     @Body() dto: CancelOrderDto,
     @Req() req: any,
   ) {
+    if (req.user?.userType === UserType.STUDENT) {
+      await this.orderService.assertOwnedByUser(id, req.user.userId);
+    }
     return this.orderService.cancelOrder(id, dto, req.user?.userId);
   }
 
@@ -252,6 +276,7 @@ export class OrderController {
   @ApiParam({ name: 'id', description: 'Order ID' })
   @ApiResponse({ status: 200, description: 'Order removed' })
   @Delete(':id')
+  @Roles(...FINANCE_APPROVER_ROLES)
   async removeOrder(@Param('id') id: string) {
     return this.orderService.deleteOrder(id);
   }

@@ -8,10 +8,17 @@ import {
   Param,
   Query,
   BadRequestException,
+  UseGuards,
 } from '@nestjs/common';
 import { CouponService } from './coupon.service';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import { Roles } from '../../common/decorator/roles.decorator';
+import { FINANCE_APPROVER_ROLES } from '../../common/enum/user-type.enum';
 
 @Controller('coupons')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(...FINANCE_APPROVER_ROLES)
 export class CouponController {
   constructor(private couponService: CouponService) {}
 

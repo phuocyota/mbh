@@ -114,6 +114,7 @@ export class MomoService {
   ): Promise<MomoPaymentUrlResponse> {
     this.assertReady();
     amount = this.normalizeAmount(amount);
+    await this.walletService.assertCanTopupByBank(customerId);
 
     const orderInfo = 'Nap tien vao vi';
     const redirectUrl = this.returnUrl;
@@ -239,13 +240,6 @@ export class MomoService {
     if (Number(resultCode) === 0) {
       if (String(orderId).startsWith('TOPUP-')) {
         const customerId = this.extractTopupCustomerId(orderId);
-        const existingTopup = await this.walletService.findMomoTopupByTransId(
-          String(transId),
-        );
-        if (existingTopup) {
-          return;
-        }
-
         await this.walletService.topup(
           customerId,
           paidAmount,
@@ -253,6 +247,7 @@ export class MomoService {
           `Nap tien qua MoMo (GD: ${transId})`,
           undefined,
           'BANK',
+          `MOMO:${transId}`,
         );
       } else {
         const originalOrderId = this.extractOrderId(orderId);

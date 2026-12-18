@@ -4,10 +4,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { Cart, CartItem } from '../../entities';
+import { In, Repository } from 'typeorm';
+import { Cart, CartItem, WalletTransaction } from '../../entities';
 import { OrderService } from '../orders/order.service';
-import { CouponService } from '../coupon/coupon.service';
+import { AutoDebitPaymentService } from '../orders/auto-debit-payment.service';
 import { CompleteCartDto } from './dto/complete-cart.dto';
 import { ProductService } from '../products/product.service';
 import { CustomerService } from '../customer/customer.service';
@@ -16,6 +16,8 @@ import {
   ORDER_STATUS,
   ORDER_TYPE,
   PAYMENT_METHOD,
+  WALLET_TRANSACTION_REF_TYPE,
+  WALLET_TRANSACTION_TYPE,
 } from '../../common/constant/constant';
 
 @Injectable()
@@ -28,7 +30,7 @@ export class CartService {
     private productService: ProductService,
     private customerService: CustomerService,
     private orderService: OrderService,
-    private couponService: CouponService,
+    private autoDebitPaymentService: AutoDebitPaymentService,
   ) {}
 
   async getOrCreateCart(
@@ -209,12 +211,72 @@ export class CartService {
       branchId,
       userId,
     );
-    const cartWithItems = await this.getCart(cart.id);
+    const cartWithItems = await this.claimCart(cart.id);
+    let orderId: string | undefined;
 
-    if (!cartWithItems.items?.length) {
-      throw new BadRequestException('Cart is empty');
+    try {
+      return await this.checkoutClaimedCart(
+        cartWithItems,
+        userId,
+        dto,
+        role,
+        branchId,
+        (id) => (orderId = id),
+      );
+    } catch (error) {
+      // Đã trừ ví thì giữ giỏ rỗng, để lần thử lại không trừ tiền lần nữa.
+      if (!orderId || !(await this.isWalletCharged(orderId))) {
+        await this.restoreCart(cartWithItems);
+      }
+      throw error;
     }
+  }
 
+  /** Khoá giỏ và lấy hết món ra trước khi thu tiền: mỗi giỏ chỉ thanh toán một lần. */
+  private async claimCart(cartId: string): Promise<Cart> {
+    return this.cartRepository.manager.transaction(async (manager) => {
+      const cart = await manager.findOne(Cart, {
+        where: { id: cartId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!cart) {
+        throw new NotFoundException('Cart not found');
+      }
+
+      const items = await manager.find(CartItem, { where: { cartId } });
+      if (!items.length) {
+        throw new BadRequestException('Cart is empty');
+      }
+
+      await manager.delete(CartItem, { id: In(items.map((item) => item.id)) });
+      await manager.update(Cart, cartId, { totalAmount: 0, itemCount: 0 });
+      return { ...cart, items };
+    });
+  }
+
+  private async restoreCart(cart: Cart): Promise<void> {
+    await this.cartItemRepository.insert(cart.items);
+    await this.recalculateCartTotals(cart.id);
+  }
+
+  private async isWalletCharged(orderId: string): Promise<boolean> {
+    return this.cartRepository.manager.exists(WalletTransaction, {
+      where: {
+        refType: WALLET_TRANSACTION_REF_TYPE.ORDER,
+        refId: orderId,
+        type: WALLET_TRANSACTION_TYPE.PAYMENT,
+      },
+    });
+  }
+
+  private async checkoutClaimedCart(
+    cartWithItems: Cart,
+    userId: string,
+    dto: CompleteCartDto,
+    role: string | undefined,
+    branchId: string | undefined,
+    onOrderCreated: (orderId: string) => void,
+  ) {
     const totalAmount = Number(cartWithItems.totalAmount);
     const paymentMethod = dto.paymentMethod ?? PAYMENT_METHOD.WALLET;
 
@@ -237,6 +299,7 @@ export class CartService {
     if (!order) {
       throw new BadRequestException('Could not create order from cart');
     }
+    onOrderCreated(order.id);
 
     if (
       paymentMethod === PAYMENT_METHOD.CASH ||
@@ -247,7 +310,6 @@ export class CartService {
         ORDER_STATUS.PENDING_PAYMENT,
         userId,
       );
-      await this.clearCart(cartWithItems.id);
 
       return {
         order: waitingOrder,
@@ -256,18 +318,31 @@ export class CartService {
       };
     }
 
-    const coupon =
-      dto.couponId || !cartWithItems.customerId
-        ? null
-        : await this.couponService.getBestAvailableCoupon(
-            cartWithItems.customerId,
-          );
+    if (paymentMethod === PAYMENT_METHOD.WALLET && cartWithItems.customerId) {
+      const debited = await this.autoDebitPaymentService.payOrder(
+        order.id,
+        cartWithItems.customerId,
+        userId,
+      );
+      if (debited) {
+        const nextActions: Record<string, string> = {
+          SUCCESS: CART_NEXT_ACTION.WAITING_FOR_PREPARATION,
+          FAILED: CART_NEXT_ACTION.WAITING_FOR_CASHIER_PAYMENT,
+        };
+        return {
+          order: debited,
+          payment: null,
+          nextAction:
+            nextActions[debited.autoDebit.status] ??
+            CART_NEXT_ACTION.WAITING_FOR_AUTO_DEBIT,
+        };
+      }
+    }
 
     const payment = await this.orderService.processPayment(order.id, {
       method: paymentMethod,
       amount: totalAmount,
       customerId: cartWithItems.customerId,
-      couponId: dto.couponId || coupon?.id,
       createdBy: userId,
     });
 
@@ -276,7 +351,6 @@ export class CartService {
       ORDER_STATUS.PREPARING,
       userId,
     );
-    await this.clearCart(cartWithItems.id);
 
     return {
       order: preparingOrder,

@@ -24,15 +24,18 @@ import { PaymentService } from './payment.service';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { PaymentDto } from './dto/payment.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import { Roles } from '../../common/decorator/roles.decorator';
+import { UserType } from '../../common/enum/user-type.enum';
 
 @ApiTags('Payments')
 @ApiBearerAuth()
 @Controller('payments')
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class PaymentController {
   constructor(private paymentService: PaymentService) {}
 
   @Get()
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all payments' })
   @ApiQuery({ name: 'branchId', required: false })
   @ApiResponse({
@@ -67,6 +70,7 @@ export class PaymentController {
   }
 
   @Post()
+  @Roles(UserType.ADMIN)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create new payment' })
   @ApiResponse({
@@ -81,6 +85,7 @@ export class PaymentController {
   }
 
   @Put(':id')
+  @Roles(UserType.ADMIN)
   @ApiOperation({ summary: 'Update payment' })
   @ApiParam({ name: 'id', description: 'Payment ID' })
   @ApiResponse({
@@ -99,6 +104,7 @@ export class PaymentController {
   }
 
   @Delete(':id')
+  @Roles(UserType.ADMIN)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete payment' })
   @ApiParam({ name: 'id', description: 'Payment ID' })

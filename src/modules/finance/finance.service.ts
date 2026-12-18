@@ -46,6 +46,9 @@ type FinanceSummaryRange = {
 
 type FinanceSummaryVoucherType = 'RECEIVED' | 'PAID' | 'TRANSFER';
 
+/** Quỹ tiền mặt / tiền gửi được ưu tiên khi nhiều quỹ cùng khớp công thức. */
+const PRIMARY_FUND_CODES = ['TM', 'NH'];
+
 @Injectable()
 export class FinanceService {
   constructor(
@@ -779,6 +782,15 @@ export class FinanceService {
     return type === MONEY_VOUCHER_TYPE.RECEIPT ? 'debit' : 'credit';
   }
 
+  /** Báo lỗi nếu chi nhánh chưa có quỹ để ghi phiếu thu với lý do này. */
+  async assertReceiptFund(branchId: string, reasonCode: string) {
+    await this.resolveVoucherFund(
+      { type: MONEY_VOUCHER_TYPE.RECEIPT, branchId, reasonCode, amount: 0 },
+      this.fundRepository,
+      this.stockFundReceiptReasonRepository,
+    );
+  }
+
   private async resolveVoucherFund(
     dto: CreateMoneyVoucherDto,
     fundRepository: Repository<Fund>,
@@ -865,6 +877,15 @@ export class FinanceService {
       where: { branchId, status: 'active' },
     });
     const matchedFunds = branchFunds.filter(matchesFormula);
+    if (matchedFunds.length > 1) {
+      // Chi nhánh nhập cả hệ thống tài khoản thành quỹ: dùng quỹ tiền thật.
+      const primaryFunds = matchedFunds.filter((fund) =>
+        PRIMARY_FUND_CODES.includes(fund.code),
+      );
+      if (primaryFunds.length === 1) {
+        return { fund: primaryFunds[0], reason };
+      }
+    }
 
     if (matchedFunds.length !== 1) {
       throw new BadRequestException(

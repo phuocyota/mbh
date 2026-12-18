@@ -28,6 +28,10 @@ export class RequestLoggerMiddleware implements NestMiddleware {
       'privateKey',
       'client_secret',
       'private_key',
+      'otp',
+      'sourceNumber',
+      'nationalId',
+      'phoneNumber',
     ]) {
       if (sanitized[field] !== undefined) {
         sanitized[field] = '***HIDDEN***';

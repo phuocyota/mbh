@@ -122,6 +122,8 @@ export const PAYMENT_METHOD = {
   MOMO: 'MOMO',
 } as const;
 export const PAYMENT_METHOD_VALUES = Object.values(PAYMENT_METHOD);
+/** Chỉ hệ thống ghi nhận sau khi EPAY xác nhận; không nhận từ client nên không nằm trong PAYMENT_METHOD. */
+export const AUTO_DEBIT_PAYMENT_METHOD = 'AUTO_DEBIT';
 
 export const PAYMENT_STATUS = {
   PENDING: 'PENDING',
@@ -187,6 +189,7 @@ export const WALLET_TRANSACTION_REF_TYPE = {
 export const CART_NEXT_ACTION = {
   WAITING_FOR_CASHIER_PAYMENT: 'WAITING_FOR_CASHIER_PAYMENT',
   WAITING_FOR_PREPARATION: 'WAITING_FOR_PREPARATION',
+  WAITING_FOR_AUTO_DEBIT: 'WAITING_FOR_AUTO_DEBIT',
 } as const;
 
 export const PAYROLL_STATUS = {

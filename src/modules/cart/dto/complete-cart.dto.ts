@@ -48,12 +48,6 @@ export class CompleteCartDto {
   @IsIn(CART_ORDER_TYPES)
   orderType?: (typeof CART_ORDER_TYPES)[number];
 
-  @ApiProperty({ description: 'Coupon ID', required: false })
-  @Transform(({ value }) => value || undefined)
-  @IsOptional()
-  @IsUUID()
-  couponId?: string;
-
   @ApiProperty({ description: 'Order note', required: false })
   @IsOptional()
   @IsString()

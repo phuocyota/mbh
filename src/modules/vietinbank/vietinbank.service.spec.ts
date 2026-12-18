@@ -280,6 +280,11 @@ describe('VietinBankService', () => {
 
     expect(response.errorCode).toBe('00');
     expect(context.wallet.balance).toBe(50000);
+    expect(context.financeService.createMoneyVoucher).toHaveBeenCalledTimes(1);
+    expect(context.financeService.createMoneyVoucher).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 35000, reasonCode: 'TNBHTS_BANK' }),
+      expect.anything(),
+    );
     expect(context.bankManagerRepository.save).toHaveBeenCalledTimes(1);
     expect(context.request.status).toBe(VIETINBANK_TOPUP_STATUS.SUCCESS);
   });
@@ -323,7 +328,7 @@ describe('VietinBankService', () => {
     expect(response.errorCode).toBe('00');
     expect(context.customerManagerRepository.increment).not.toHaveBeenCalled();
     expect(context.financeService.createMoneyVoucher).toHaveBeenCalledWith(
-      expect.objectContaining({ amount: 10000, reasonCode: 'TNBHTS_BANK' }),
+      expect.objectContaining({ amount: 60000, reasonCode: 'TNBHTS_BANK' }),
       expect.anything(),
     );
     expect(context.socketService.emitCustomerDebtPaid).toHaveBeenCalledTimes(1);

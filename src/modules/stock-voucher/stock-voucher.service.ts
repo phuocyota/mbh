@@ -233,8 +233,16 @@ export class StockVoucherService {
     });
   }
 
-  async createExportFromOrder(order: any, payment: any) {
-    const existingExport = await this.stockReceiptExportRepository.findOne({
+  /** Khi truyền manager, người gọi tự gọi emitVoucherCreated sau khi commit. */
+  async createExportFromOrder(
+    order: any,
+    payment: any,
+    manager?: EntityManager,
+  ) {
+    const exportRepository =
+      manager?.getRepository(StockReceiptExport) ??
+      this.stockReceiptExportRepository;
+    const existingExport = await exportRepository.findOne({
       where: { referenceId: order.id, referenceType: 'order' },
     });
     if (existingExport) {
@@ -274,7 +282,7 @@ export class StockVoucherService {
       reasonCode,
       note: `Xuất bán theo đơn ${order.orderCode}`,
       items,
-    });
+    }, manager);
   }
 
   private isCustomerAdvanceOffset(order: any, payment: any) {
@@ -299,6 +307,7 @@ export class StockVoucherService {
       BANK_TRANSFER: 'BH_BANK',
       QR: 'BH_BANK',
       MOMO: 'BH_BANK',
+      AUTO_DEBIT: 'BH_BANK',
       WALLET: 'BH_WALLET',
       CARD: 'BH_CARD',
     };
@@ -768,11 +777,7 @@ export class StockVoucherService {
         ]),
       ];
       for (const branchId of branches) {
-        this.emitDashboardUpdate(dto.type, branchId);
-        this.socketService.emitKitchenConsumptionUpdated(branchId, {
-          branchId,
-          resource: 'stock-vouchers',
-        });
+        this.emitVoucherCreated(dto.type, branchId);
       }
       return result;
     }
@@ -785,6 +790,14 @@ export class StockVoucherService {
     (scoped as any).transactionManager = manager;
     return scoped.createVoucherInTransaction(dto);
   }
+  emitVoucherCreated(type: string, branchId: string) {
+    this.emitDashboardUpdate(type, branchId);
+    this.socketService.emitKitchenConsumptionUpdated(branchId, {
+      branchId,
+      resource: 'stock-vouchers',
+    });
+  }
+
   private transactionManager?: EntityManager;
   private async createVoucherInTransaction(dto: CreateStockVoucherDto) {
     const manager = this.transactionManager!;

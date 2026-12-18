@@ -444,6 +444,46 @@ describe('FinanceService', () => {
       expect(result).toBeDefined();
     });
 
+    it.each([
+      ['{111:-,131:+}', 'TM'],
+      ['{112:-,131:+}', 'NH'],
+    ])(
+      'should prefer the real cash/bank fund when many match %s',
+      async (accountingFormula, code) => {
+        mockRepositories.StockFundReceiptReason.findOne.mockResolvedValue({
+          code: 'R',
+          accountingFormula,
+          status: 'active',
+        });
+        mockRepositories.Fund.find.mockResolvedValueOnce(
+          [
+            ['111', '111'],
+            ['1111', '1111'],
+            ['TM', '1111'],
+            ['112', '112'],
+            ['1121', '1121'],
+            ['NH', '1121'],
+          ].map(([c, accountCode]) => ({ id: c, code: c, accountCode })),
+        );
+        const { fund } = await (service as any).resolveVoucherFund(
+          { type: 'RECEIPT', branchId: 'branch-id-1', reasonCode: 'R' },
+          mockRepositories.Fund,
+          mockRepositories.StockFundReceiptReason,
+        );
+        expect(fund.code).toBe(code);
+      },
+    );
+
+    it('should still reject ambiguous funds without a primary fund', async () => {
+      mockRepositories.Fund.find.mockResolvedValueOnce([
+        { id: 'a', code: '111', accountCode: '111' },
+        { id: 'b', code: '1111', accountCode: '1111' },
+      ]);
+      await expect(
+        service.assertReceiptFund('branch-id-1', 'TEST_REASON'),
+      ).rejects.toThrow('found 2');
+    });
+
     it('should reject an explicit fund outside the accounting reason formula', async () => {
       const dto = {
         type: 'RECEIPT',

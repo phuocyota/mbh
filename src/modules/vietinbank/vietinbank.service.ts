@@ -455,26 +455,25 @@ export class VietinBankService {
             }),
           );
 
-          if (recoveredDebtAmount > 0) {
-            const branchId = await this.resolveCustomerBranchId(
-              manager,
-              customer.id,
-            );
-            await this.financeService.createMoneyVoucher(
-              {
-                type: MONEY_VOUCHER_TYPE.RECEIPT,
-                branchId,
-                amount: recoveredDebtAmount,
-                customerId: customer.id,
-                purpose: ACCOUNTING_PURPOSE.CUSTOMER_DEBT_COLLECTION,
-                reasonCode: BANK_DEBT_CLEARANCE_REASON_CODE,
-                refType: ACCOUNTING_SOURCE_TYPE.WALLET_TRANSACTION,
-                refId: walletTransaction.id,
-                note: `Thu tiền gửi công nợ khách hàng ${customer.customerCode || customer.fullName}`,
-              },
-              manager,
-            );
-          }
+          // Mỗi lần nạp luôn có đúng 1 phiếu thu cho toàn bộ số tiền (Có 131).
+          const branchId = await this.resolveCustomerBranchId(
+            manager,
+            customer.id,
+          );
+          await this.financeService.createMoneyVoucher(
+            {
+              type: MONEY_VOUCHER_TYPE.RECEIPT,
+              branchId,
+              amount,
+              customerId: customer.id,
+              purpose: ACCOUNTING_PURPOSE.CUSTOMER_DEBT_COLLECTION,
+              reasonCode: BANK_DEBT_CLEARANCE_REASON_CODE,
+              refType: ACCOUNTING_SOURCE_TYPE.WALLET_TRANSACTION,
+              refId: walletTransaction.id,
+              note: `Thu tiền nạp ví khách hàng ${customer.customerCode || customer.fullName} qua VietinBank (GD: ${transId})`,
+            },
+            manager,
+          );
 
           await bankTransactionRepository.save(
             bankTransactionRepository.create({
@@ -671,7 +670,7 @@ export class VietinBankService {
   private async resolveCustomerBranchId(manager: any, customerId: string) {
     const [customerBranch] = await manager.query(
       `
-        SELECT u.branch_id
+        SELECT COALESCE(c.branch_id, u.branch_id) AS branch_id
         FROM customers c
         LEFT JOIN users u ON u.id = c.user_id
         WHERE c.id = $1

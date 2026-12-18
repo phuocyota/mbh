@@ -43,6 +43,7 @@ import { MomoModule } from './modules/momo/momo.module';
 import { MealItemModule } from './modules/meal-item/meal-item.module';
 import { UploadModule } from './modules/upload/upload.module';
 import { CustomerMealItemModule } from './modules/customer-meal-item/customer-meal-item.module';
+import { AutoDebitModule } from './modules/auto-debit/auto-debit.module';
 import { VietinBankModule } from './modules/vietinbank/vietinbank.module';
 import { KitchenModule } from './modules/kitchen/kitchen.module';
 import { StockTraceModule } from './modules/stock-trace/stock-trace.module';
@@ -91,6 +92,7 @@ import { StockTraceModule } from './modules/stock-trace/stock-trace.module';
     UploadModule,
     CustomerMealItemModule,
     VietinBankModule,
+    AutoDebitModule,
     KitchenModule,
     StockTraceModule,
   ],

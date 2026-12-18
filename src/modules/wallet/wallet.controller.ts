@@ -31,10 +31,17 @@ import {
   WalletBalanceDto,
 } from './dto/topup-wallet.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import { Roles } from '../../common/decorator/roles.decorator';
+import {
+  CASH_COLLECTOR_ROLES,
+  UserType,
+} from '../../common/enum/user-type.enum';
 
 @ApiTags('Wallets')
 @ApiBearerAuth()
 @Controller('wallets')
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class WalletController {
   constructor(private walletService: WalletService) {}
 
@@ -48,7 +55,6 @@ export class WalletController {
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all wallets' })
   @ApiQuery({ name: 'branchId', required: false })
   @ApiResponse({
@@ -70,7 +76,7 @@ export class WalletController {
   }
 
   @Post('topup')
-  @UseGuards(JwtAuthGuard)
+  @Roles(...CASH_COLLECTOR_ROLES)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Nạp tiền vào ví của customer',
@@ -91,7 +97,7 @@ export class WalletController {
   }
 
   @Post('debt-repayments/cash')
-  @UseGuards(JwtAuthGuard)
+  @Roles(...CASH_COLLECTOR_ROLES)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Khách hàng trả nợ bằng tiền mặt',
@@ -114,7 +120,7 @@ export class WalletController {
   }
 
   @Post('customer-debt/clearance')
-  @UseGuards(JwtAuthGuard)
+  @Roles(...CASH_COLLECTOR_ROLES)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Gạch nợ khách hàng bằng phiếu thu',
@@ -169,6 +175,7 @@ export class WalletController {
   }
 
   @Post()
+  @Roles(UserType.ADMIN)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create new wallet' })
   @ApiResponse({
@@ -183,6 +190,7 @@ export class WalletController {
   }
 
   @Put(':id')
+  @Roles(UserType.ADMIN)
   @ApiOperation({ summary: 'Update wallet' })
   @ApiParam({ name: 'id', description: 'Wallet ID' })
   @ApiResponse({
@@ -201,6 +209,7 @@ export class WalletController {
   }
 
   @Delete(':id')
+  @Roles(UserType.ADMIN)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete wallet' })
   @ApiParam({ name: 'id', description: 'Wallet ID' })

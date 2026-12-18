@@ -1,14 +1,21 @@
 import {
   Injectable,
+  Logger,
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
-import { Order, OrderStatusLog } from 'src/entities';
+import { DataSource, EntityManager, In, IsNull, Repository } from 'typeorm';
+import {
+  AUTO_DEBIT_TRANSACTION_STATUS,
+  AutoDebitTransaction,
+  Customer,
+  Order,
+  OrderStatusLog,
+} from 'src/entities';
+import { Product } from '../../entities/product.entity';
 import { ERROR_MESSAGES } from '../../common/constant/error-messages.constant';
 import { OrderNumberService } from './order-number.service';
-import { CouponService } from '../coupon/coupon.service';
 import { OrderItemService } from '../order-item/order-item.service';
 import { PaymentService } from '../payment/payment.service';
 import { WalletService } from '../wallet/wallet.service';
@@ -16,6 +23,7 @@ import { CustomerService } from '../customer/customer.service';
 import { SocketService } from '../socket/socket.service';
 import { StockVoucherService } from '../stock-voucher/stock-voucher.service';
 import { KitchenService } from '../kitchen/kitchen.service';
+import { CreateOrderDto, CreateOrderLineDto } from './dto/create-order.dto';
 import {
   ORDER_PAYMENT_STATUS,
   ORDER_STATUS,
@@ -30,6 +38,8 @@ import {
 
 @Injectable()
 export class OrderService {
+  private readonly logger = new Logger(OrderService.name);
+
   constructor(
     @InjectRepository(Order)
     private orderRepository: Repository<Order>,
@@ -41,15 +51,69 @@ export class OrderService {
     private paymentService: PaymentService,
     private walletService: WalletService,
     private customerService: CustomerService,
-    private couponService: CouponService,
     private socketService: SocketService,
     private stockVoucherService: StockVoucherService,
     private kitchenService: KitchenService,
   ) {}
 
+  /** Đơn tạo trực tiếp qua API: giá và tên món lấy từ DB. */
+  async createPosOrder(
+    dto: CreateOrderDto & { createdBy: string },
+    expectedTotal?: number,
+  ) {
+    const items = await this.priceOrderLines(dto.items ?? []);
+    if (
+      expectedTotal !== undefined &&
+      expectedTotal !== items.reduce((sum, item) => sum + item.totalAmount, 0)
+    ) {
+      throw new BadRequestException('Số tiền thanh toán phải bằng tổng đơn');
+    }
+    return this.createOrder({ ...dto, items });
+  }
+
+  private async priceOrderLines(lines: CreateOrderLineDto[]) {
+    if (!lines.length) return [];
+
+    const products = await this.dataSource.getRepository(Product).find({
+      where: { id: In(lines.map((line) => line.productId)) },
+    });
+    const productById = new Map(products.map((item) => [item.id, item]));
+
+    return lines.map((line) => {
+      const product = productById.get(line.productId);
+      if (!product) {
+        throw new BadRequestException(`Product not found: ${line.productId}`);
+      }
+      if (!product.isActive) {
+        throw new BadRequestException(
+          `Product ${product.name} is not available`,
+        );
+      }
+
+      const unitPrice = Number(product.price);
+      const subtotal = unitPrice * line.quantity;
+      const discountAmount = line.discountAmount ?? 0;
+      if (discountAmount > subtotal) {
+        throw new BadRequestException(
+          `Giảm giá vượt quá thành tiền của ${product.name}`,
+        );
+      }
+
+      return {
+        productId: product.id,
+        productName: product.name,
+        unitPrice,
+        quantity: line.quantity,
+        subtotal,
+        discountAmount,
+        totalAmount: subtotal - discountAmount,
+        note: line.note,
+      };
+    });
+  }
+
   async createOrder(createOrderDto: any) {
     const orderCode = `ORD${Date.now()}${Math.random().toString(36).substr(2, 9).toUpperCase()}`;
-    const orderNumber = await this.orderNumberService.generateNextOrderNumber();
 
     const items = Array.isArray(createOrderDto.items)
       ? createOrderDto.items.map((item: any) => {
@@ -95,67 +159,131 @@ export class OrderService {
     );
     const totalAmount = subtotal - discount;
 
-    const order = this.orderRepository.create({
-      ...createOrderDto,
-      items: undefined,
-      orderCode: orderCode,
-      orderNumber: orderNumber,
-      status: ORDER_STATUS.PENDING,
-      paymentStatus: ORDER_PAYMENT_STATUS.UNPAID,
-      paymentMethod: createOrderDto.paymentMethod ?? null,
-      subtotal,
-      totalAmount,
-    });
-
-    const savedResult = await this.orderRepository.save(order);
-    const savedOrder = Array.isArray(savedResult)
-      ? savedResult[0]
-      : savedResult;
-
-    // Create order items if provided
-    if (items.length > 0) {
-      await this.orderItemService.createManyForOrder(savedOrder.id, items);
-    }
-
     const initialPayment = this.getInitialPaymentDto(createOrderDto);
-    if (initialPayment) {
-      await this.paymentService.createSuccessPayment({
-        ...initialPayment,
-        orderId: savedOrder.id,
-      });
-
-      const paidAmount = Number(initialPayment.amount);
-      const isPaid = paidAmount >= totalAmount;
-      await this.updateOrderWithStatusLog(
-        savedOrder,
-        {
-          paymentStatus: isPaid
-            ? ORDER_PAYMENT_STATUS.PAID
-            : ORDER_PAYMENT_STATUS.PARTIAL,
-          paymentMethod: initialPayment.method,
-          paidAmount,
-          changeAmount: paidAmount - totalAmount,
-          status: isPaid ? ORDER_STATUS.PREPARING : ORDER_STATUS.DRAFT,
-          paidAt: isPaid ? new Date() : undefined,
-          updatedBy: initialPayment.createdBy,
-        },
-        initialPayment.createdBy,
-        'INITIAL_PAYMENT',
-      );
-
-      if (isPaid) {
-        const paidOrder = await this.getOrderWithItems(savedOrder.id);
-        await this.exportLegacyStockItems(paidOrder, initialPayment);
-        await this.kitchenService.createTicketForPaidOrder(savedOrder.id, true);
+    const isWalletPayment = initialPayment?.method === PAYMENT_METHOD.WALLET;
+    if (isWalletPayment) {
+      if (!createOrderDto.customerId) {
+        throw new BadRequestException(
+          'Customer is required for wallet payment',
+        );
+      }
+      if (initialPayment.amount > totalAmount) {
+        throw new BadRequestException(
+          'Wallet payment must not exceed order total',
+        );
       }
     }
 
-    const orderWithItems = await this.getOrderWithItems(savedOrder.id);
-    this.socketService.emitOrderCreated(orderWithItems);
-    return orderWithItems;
+    // Lỗi ở bất kỳ bước nào cũng rollback cả đơn, ví, kho và phiếu bếp.
+    const { order, isPaid, exported } = await this.dataSource.transaction(
+      async (manager) => {
+        const orderNumber =
+          await this.orderNumberService.generateNextOrderNumber(manager);
+        if (isWalletPayment) {
+          // Khoá khách trước khi lưu đơn: khoá ngoại của đơn giữ KEY SHARE,
+          // nâng lên FOR UPDATE lúc trừ ví có thể gây deadlock.
+          await manager.findOne(Customer, {
+            where: { id: createOrderDto.customerId },
+            lock: { mode: 'pessimistic_write' },
+          });
+        }
+
+        const savedOrder = await manager.save(
+          Order,
+          manager.create(Order, {
+            ...createOrderDto,
+            items: undefined,
+            orderCode: orderCode,
+            orderNumber: orderNumber,
+            status: ORDER_STATUS.PENDING,
+            paymentStatus: ORDER_PAYMENT_STATUS.UNPAID,
+            paymentMethod: createOrderDto.paymentMethod ?? null,
+            subtotal,
+            totalAmount,
+          } as Partial<Order>),
+        );
+
+        // Create order items if provided
+        if (items.length > 0) {
+          await this.orderItemService.createManyForOrder(
+            savedOrder.id,
+            items,
+            manager,
+          );
+        }
+
+        let isPaid = false;
+        let exported = false;
+        if (initialPayment) {
+          if (isWalletPayment) {
+            await this.walletService.chargeForOrder(
+              createOrderDto.customerId,
+              initialPayment.amount,
+              savedOrder.id,
+              manager,
+            );
+          }
+
+          await this.paymentService.createSuccessPayment(
+            { ...initialPayment, orderId: savedOrder.id },
+            manager,
+          );
+
+          const paidAmount = Number(initialPayment.amount);
+          isPaid = paidAmount >= totalAmount;
+          await this.updateOrderWithStatusLog(
+            savedOrder,
+            {
+              paymentStatus: isPaid
+                ? ORDER_PAYMENT_STATUS.PAID
+                : ORDER_PAYMENT_STATUS.PARTIAL,
+              paymentMethod: initialPayment.method,
+              paidAmount,
+              changeAmount: paidAmount - totalAmount,
+              status: isPaid ? ORDER_STATUS.PREPARING : ORDER_STATUS.DRAFT,
+              paidAt: isPaid ? new Date() : undefined,
+              updatedBy: initialPayment.createdBy,
+            },
+            initialPayment.createdBy,
+            'INITIAL_PAYMENT',
+            manager,
+          );
+
+          if (isPaid) {
+            exported = await this.exportLegacyStockItems(
+              await this.getOrderWithItems(savedOrder.id, manager),
+              initialPayment,
+              manager,
+            );
+          }
+        }
+
+        return {
+          order: await this.getOrderWithItems(savedOrder.id, manager),
+          isPaid,
+          exported,
+        };
+      },
+    );
+
+    if (isPaid) await this.notifyPaidOrder(order, exported);
+    this.socketService.emitOrderCreated(order);
+    return order;
   }
 
-  private getInitialPaymentDto(createOrderDto: any) {
+  /** Chạy sau commit: tiền đã trừ nên lỗi thông báo không được làm hỏng request. */
+  private async notifyPaidOrder(order: any, exported: boolean) {
+    try {
+      if (exported) {
+        this.stockVoucherService.emitVoucherCreated('EXPORT', order.branchId);
+      }
+      await this.kitchenService.createTicketForPaidOrder(order.id, true);
+    } catch (error) {
+      this.logger.error(`Không gửi được thông báo đơn ${order.id}`, error);
+    }
+  }
+
+  getInitialPaymentDto(createOrderDto: any) {
     const payment = createOrderDto.payment || {};
     const amount = Number(
       payment.amount ??
@@ -181,15 +309,23 @@ export class OrderService {
     };
   }
 
-  private async exportLegacyStockItems(order: any, payment: any) {
-    const legacyOrder =
-      await this.kitchenService.orderForLegacyStockExport(order);
-    if (legacyOrder.items?.length) {
-      await this.stockVoucherService.createExportFromOrder(
-        legacyOrder,
-        payment,
-      );
-    }
+  private async exportLegacyStockItems(
+    order: any,
+    payment: any,
+    manager?: EntityManager,
+  ): Promise<boolean> {
+    const legacyOrder = await this.kitchenService.orderForLegacyStockExport(
+      order,
+      manager,
+    );
+    if (!legacyOrder.items?.length) return false;
+
+    await this.stockVoucherService.createExportFromOrder(
+      legacyOrder,
+      payment,
+      manager,
+    );
+    return true;
   }
 
   private async updateOrderWithStatusLog(
@@ -197,12 +333,13 @@ export class OrderService {
     updateData: Partial<Order>,
     changedBy?: string | null,
     reason?: string,
+    manager?: EntityManager,
   ) {
     const newStatus = updateData.status;
     const shouldLogStatusChange =
       newStatus !== undefined && Number(order.status) !== Number(newStatus);
 
-    await this.dataSource.transaction(async (manager) => {
+    const run = async (manager: EntityManager) => {
       await manager.update(Order, order.id, updateData);
 
       if (shouldLogStatusChange) {
@@ -222,7 +359,8 @@ export class OrderService {
       if (updateData.paymentStatus === ORDER_PAYMENT_STATUS.PAID) {
         await this.kitchenService.createTicketInTransaction(manager, order.id);
       }
-    });
+    };
+    await (manager ? run(manager) : this.dataSource.transaction(run));
   }
 
   async findOrderByIdOrThrow(orderId: string): Promise<Order> {
@@ -237,6 +375,27 @@ export class OrderService {
     }
 
     return order;
+  }
+
+  /** Lệnh trích nợ chưa ngã ngũ: thu thêm, sửa hay huỷ đơn đều có thể làm khách mất tiền. */
+  private async assertNoOpenAutoDebit(orderId: string) {
+    const open = await this.dataSource
+      .getRepository(AutoDebitTransaction)
+      .exists({
+        where: [
+          { orderId, status: AUTO_DEBIT_TRANSACTION_STATUS.PENDING },
+          {
+            orderId,
+            status: AUTO_DEBIT_TRANSACTION_STATUS.SUCCESS,
+            appliedAt: IsNull(),
+          },
+        ],
+      });
+    if (open) {
+      throw new BadRequestException(
+        'Đơn đang chờ kết quả trích nợ tự động, vui lòng thử lại sau',
+      );
+    }
   }
 
   async markRefunded(
@@ -262,11 +421,18 @@ export class OrderService {
     this.socketService.emitOrderStatusChanged(updatedOrder);
   }
 
-  async addItemToOrder(orderId: string, createOrderItemDto: any) {
-    const item = await this.orderItemService.createForOrder(
-      orderId,
-      createOrderItemDto,
-    );
+  async addItemToOrder(
+    orderId: string,
+    createOrderItemDto: CreateOrderLineDto,
+  ) {
+    const order = await this.findOrderByIdOrThrow(orderId);
+    if (order.paymentStatus !== ORDER_PAYMENT_STATUS.UNPAID) {
+      throw new BadRequestException('Cannot add items to a paid order');
+    }
+    await this.assertNoOpenAutoDebit(orderId);
+
+    const [line] = await this.priceOrderLines([createOrderItemDto]);
+    const item = await this.orderItemService.createForOrder(orderId, line);
 
     // Update order totals
     await this.recalculateOrderTotals(orderId);
@@ -298,48 +464,24 @@ export class OrderService {
     });
   }
 
-  async processPayment(orderId: string, paymentDto: any) {
+  async processPayment(
+    orderId: string,
+    paymentDto: any,
+    beforePayment?: (manager: EntityManager) => Promise<void>,
+  ) {
     const order = await this.findOrderByIdOrThrow(orderId);
 
-    let couponDiscount = 0;
-    let couponId: string | null = null;
-    let remainingAmount = Number(paymentDto.amount || 0);
+    const amount = Number(paymentDto.amount || 0);
 
-    // Step 1: Apply coupon discount first if provided
-    if (paymentDto.couponId && paymentDto.customerId) {
-      const coupon = await this.couponService.useCoupon(
-        paymentDto.couponId,
-        paymentDto.customerId,
-      );
-
-      couponDiscount = Number(coupon.reducePrice);
-      couponId = paymentDto.couponId;
-
-      // Reduce the amount to be paid by coupon discount
-      remainingAmount = Math.max(0, remainingAmount - couponDiscount);
-    }
-
-    // Step 2: Handle wallet payment for remaining amount
-    if (remainingAmount > 0 && paymentDto.method === PAYMENT_METHOD.WALLET) {
+    if (amount > 0 && paymentDto.method === PAYMENT_METHOD.WALLET) {
       if (!paymentDto.customerId) {
         throw new BadRequestException(
           'Customer is required for wallet payment',
         );
       }
-
-      await this.walletService.chargeForOrder(
-        paymentDto.customerId,
-        remainingAmount,
-        orderId,
-      );
     }
 
-    const payment = await this.paymentService.createSuccessPayment({
-      ...paymentDto,
-      orderId: orderId,
-    });
-
-    // Update order status with coupon information
+    // Update order status
     const paidAmount =
       Number(order.paidAmount || 0) + Number(paymentDto.amount || 0);
     const totalAmount = Number(order.totalAmount || 0);
@@ -357,23 +499,44 @@ export class OrderService {
       updatedBy: paymentDto.createdBy,
     };
 
-    if (couponId) {
-      updateData.couponId = couponId;
-      updateData.couponDiscount = couponDiscount;
-    }
+    // Lỗi ở bất kỳ bước nào cũng rollback cả ví, payment, kho và phiếu bếp.
+    const { payment, updatedOrder, exported } =
+      await this.dataSource.transaction(async (manager) => {
+        await beforePayment?.(manager);
+        if (amount > 0 && paymentDto.method === PAYMENT_METHOD.WALLET) {
+          await this.walletService.chargeForOrder(
+            paymentDto.customerId,
+            amount,
+            orderId,
+            manager,
+          );
+        }
 
-    await this.updateOrderWithStatusLog(
-      order,
-      updateData,
-      paymentDto.createdBy,
-      'PAYMENT',
-    );
+        const payment = await this.paymentService.createSuccessPayment(
+          { ...paymentDto, orderId: orderId },
+          manager,
+        );
 
-    const updatedOrder = await this.getOrderWithItems(orderId);
-    if (isPaid) {
-      await this.exportLegacyStockItems(updatedOrder, paymentDto);
-      await this.kitchenService.createTicketForPaidOrder(orderId, true);
-    }
+        await this.updateOrderWithStatusLog(
+          order,
+          updateData,
+          paymentDto.createdBy,
+          'PAYMENT',
+          manager,
+        );
+
+        const updatedOrder = await this.getOrderWithItems(orderId, manager);
+        const exported =
+          isPaid &&
+          (await this.exportLegacyStockItems(
+            updatedOrder,
+            paymentDto,
+            manager,
+          ));
+        return { payment, updatedOrder, exported };
+      });
+
+    if (isPaid) await this.notifyPaidOrder(updatedOrder, exported);
     this.socketService.emitOrderPaymentReceived(updatedOrder, payment);
     if (isPaid) {
       this.socketService.emitOrderPaid(updatedOrder);
@@ -421,17 +584,21 @@ export class OrderService {
     return updatedOrder;
   }
 
-  async confirmReceivedByCustomer(orderId: string, userId: string) {
-    if (!userId) {
-      throw new BadRequestException('User is required');
-    }
-
+  async assertOwnedByUser(orderId: string, userId: string) {
     const order = await this.findOrderByIdOrThrow(orderId);
 
     const customer = await this.customerService.findByUserId(userId);
     if (!customer || order.customerId !== customer.id) {
       throw new BadRequestException('Order does not belong to this customer');
     }
+  }
+
+  async confirmReceivedByCustomer(orderId: string, userId: string) {
+    if (!userId) {
+      throw new BadRequestException('User is required');
+    }
+
+    await this.assertOwnedByUser(orderId, userId);
 
     return this.completeOrder(orderId, userId);
   }
@@ -440,8 +607,10 @@ export class OrderService {
     return this.completeOrder(orderId, userId);
   }
 
-  async getOrderWithItems(orderId: string) {
-    return this.orderRepository.findOne({
+  async getOrderWithItems(orderId: string, manager?: EntityManager) {
+    const orderRepository =
+      manager?.getRepository(Order) ?? this.orderRepository;
+    return orderRepository.findOne({
       where: { id: orderId },
       relations: ['items', 'payments', 'customer'],
     });
@@ -836,6 +1005,8 @@ export class OrderService {
       throw new BadRequestException('Order status must be PENDING_PAYMENT');
     }
 
+    await this.assertNoOpenAutoDebit(orderId);
+
     // Create payment record
     await this.paymentService.createSuccessPayment({
       orderId: orderId,
@@ -906,6 +1077,8 @@ export class OrderService {
     if (existingPayment) {
       throw new BadRequestException('MoMo transaction already processed');
     }
+
+    await this.assertNoOpenAutoDebit(orderId);
 
     // MoMo payment creates a payment record
     await this.paymentService.createSuccessPayment({
@@ -994,6 +1167,7 @@ export class OrderService {
     if (await this.kitchenService.hasTicket(orderId)) {
       throw new BadRequestException('ORDER_ALREADY_SENT_TO_KITCHEN');
     }
+    await this.assertNoOpenAutoDebit(orderId);
 
     if (order.status === ORDER_STATUS.DONE) {
       throw new BadRequestException('Cannot cancel completed orders');
@@ -1033,6 +1207,8 @@ export class OrderService {
 
   async deleteOrder(orderId: string) {
     const order = await this.findOrderByIdOrThrow(orderId);
+
+    await this.assertNoOpenAutoDebit(orderId);
 
     // Delete order items first (if cascade not set)
     await this.orderItemService.deleteByOrder(orderId);

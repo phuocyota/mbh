@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { OrderItem } from '../../entities/order-item.entity';
 import { BaseService } from '../../common/sql/base.service';
 import {
@@ -47,16 +47,19 @@ export class OrderItemService extends BaseService<OrderItem> {
   async createManyForOrder(
     orderId: string,
     items: any[],
+    manager?: EntityManager,
   ): Promise<OrderItem[]> {
+    const orderItemRepository =
+      manager?.getRepository(OrderItem) ?? this.orderItemRepository;
     const orderItems = items.map((item) =>
-      this.orderItemRepository.create({
+      orderItemRepository.create({
         ...item,
         orderId,
         status: item.status ?? ORDER_ITEM_STATUS.NORMAL,
       } as Partial<OrderItem>),
     );
 
-    return this.orderItemRepository.save(orderItems);
+    return orderItemRepository.save(orderItems);
   }
 
   async findNormalByOrder(orderId: string): Promise<OrderItem[]> {

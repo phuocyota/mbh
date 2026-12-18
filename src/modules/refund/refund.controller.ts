@@ -28,15 +28,21 @@ import {
 } from './dto/create-refund.dto';
 import { RefundDto } from './dto/refund.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import { Roles } from '../../common/decorator/roles.decorator';
+import {
+  CASH_COLLECTOR_ROLES,
+  FINANCE_APPROVER_ROLES,
+} from '../../common/enum/user-type.enum';
 
 @ApiTags('Refunds')
 @ApiBearerAuth()
 @Controller('refunds')
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class RefundController {
   constructor(private refundService: RefundService) {}
 
   @Get()
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all refunds' })
   @ApiQuery({ name: 'branchId', required: false })
   @ApiResponse({
@@ -81,7 +87,7 @@ export class RefundController {
   }
 
   @Post()
-  @UseGuards(JwtAuthGuard)
+  @Roles(...CASH_COLLECTOR_ROLES)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary: 'Tạo phiếu hoàn tiền (status=PENDING, chờ duyệt)',
@@ -93,7 +99,7 @@ export class RefundController {
   }
 
   @Put(':id/approve')
-  @UseGuards(JwtAuthGuard)
+  @Roles(...FINANCE_APPROVER_ROLES)
   @ApiOperation({
     summary:
       'Duyệt refund - hoàn ví (nếu thanh toán bằng WALLET) + cập nhật order',
@@ -109,7 +115,7 @@ export class RefundController {
   }
 
   @Put(':id/reject')
-  @UseGuards(JwtAuthGuard)
+  @Roles(...FINANCE_APPROVER_ROLES)
   @ApiOperation({ summary: 'Từ chối refund' })
   @ApiParam({ name: 'id', description: 'Refund ID' })
   async reject(
@@ -122,6 +128,7 @@ export class RefundController {
   }
 
   @Delete(':id')
+  @Roles(...FINANCE_APPROVER_ROLES)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete refund' })
   @ApiParam({ name: 'id', description: 'Refund ID' })

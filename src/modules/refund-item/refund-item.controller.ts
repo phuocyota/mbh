@@ -9,6 +9,7 @@ import {
   HttpCode,
   HttpStatus,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -20,10 +21,15 @@ import {
 import { RefundItemService } from './refund-item.service';
 import { CreateRefundItemDto } from './dto/create-refund-item.dto';
 import { RefundItemDto } from './dto/refund-item.dto';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import { Roles } from '../../common/decorator/roles.decorator';
+import { UserType } from '../../common/enum/user-type.enum';
 
 @ApiTags('Refund Items')
 @ApiBearerAuth()
 @Controller('refund-items')
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class RefundItemController {
   constructor(private refundItemService: RefundItemService) {}
 
@@ -34,10 +40,7 @@ export class RefundItemController {
     description: 'List of refund items',
     type: [RefundItemDto],
   })
-  async findAll(
-    @Query('page') page?: string,
-    @Query('size') size?: string,
-  ) {
+  async findAll(@Query('page') page?: string, @Query('size') size?: string) {
     return this.refundItemService.findAll(page, size);
   }
 
@@ -55,6 +58,7 @@ export class RefundItemController {
   }
 
   @Post()
+  @Roles(UserType.ADMIN)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create new refund item' })
   @ApiResponse({
@@ -69,6 +73,7 @@ export class RefundItemController {
   }
 
   @Put(':id')
+  @Roles(UserType.ADMIN)
   @ApiOperation({ summary: 'Update refund item' })
   @ApiParam({ name: 'id', description: 'Refund Item ID' })
   @ApiResponse({
@@ -87,6 +92,7 @@ export class RefundItemController {
   }
 
   @Delete(':id')
+  @Roles(UserType.ADMIN)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete refund item' })
   @ApiParam({ name: 'id', description: 'Refund Item ID' })

@@ -9,6 +9,7 @@ import {
   HttpCode,
   HttpStatus,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -20,10 +21,15 @@ import {
 import { OrderItemService } from './order-item.service';
 import { CreateOrderItemDto } from './dto/create-order-item.dto';
 import { OrderItemDto } from './dto/order-item.dto';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import { Roles } from '../../common/decorator/roles.decorator';
+import { UserType } from '../../common/enum/user-type.enum';
 
 @ApiTags('Order Items')
 @ApiBearerAuth()
 @Controller('order-items')
+@UseGuards(JwtAuthGuard, RolesGuard)
 export class OrderItemController {
   constructor(private orderItemService: OrderItemService) {}
 
@@ -34,10 +40,7 @@ export class OrderItemController {
     description: 'List of order items',
     type: [OrderItemDto],
   })
-  async findAll(
-    @Query('page') page?: string,
-    @Query('size') size?: string,
-  ) {
+  async findAll(@Query('page') page?: string, @Query('size') size?: string) {
     return this.orderItemService.findAll(page, size);
   }
 
@@ -55,6 +58,7 @@ export class OrderItemController {
   }
 
   @Post()
+  @Roles(UserType.ADMIN)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create new order item' })
   @ApiResponse({
@@ -69,6 +73,7 @@ export class OrderItemController {
   }
 
   @Put(':id')
+  @Roles(UserType.ADMIN)
   @ApiOperation({ summary: 'Update order item' })
   @ApiParam({ name: 'id', description: 'Order Item ID' })
   @ApiResponse({
@@ -87,6 +92,7 @@ export class OrderItemController {
   }
 
   @Delete(':id')
+  @Roles(UserType.ADMIN)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete order item' })
   @ApiParam({ name: 'id', description: 'Order Item ID' })
