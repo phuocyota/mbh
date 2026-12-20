@@ -60,3 +60,5 @@ package-lock.json
 
 AGENTS.md
 CLAUDE.md
+.env.bak*
+uploads/
