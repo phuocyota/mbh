@@ -13,6 +13,9 @@ import {
 /** Đợt đầu chỉ mở MB. */
 export const AUTO_DEBIT_BANK_CODES = ['970422'];
 
+/** Bản điều khoản EPAY hiện hành (Auto Debit_EPAY_TnC_update 221226). */
+export const AUTO_DEBIT_TERMS_VERSION = '221226';
+
 export class RegisterAutoDebitDto {
   @ApiProperty({ enum: AUTO_DEBIT_BANK_CODES, example: '970422' })
   @IsIn(AUTO_DEBIT_BANK_CODES)
