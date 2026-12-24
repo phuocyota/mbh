@@ -12,6 +12,9 @@ import { Server, Socket } from 'socket.io';
 import { SOCKET_ROOMS } from './socket-events.constant';
 import { SocketService } from './socket.service';
 import { JwtService } from '@nestjs/jwt';
+import { UserType } from '../../common/enum/user-type.enum';
+
+const KITCHEN_ROLES: string[] = [UserType.KITCHEN, UserType.HEAD_CHEF];
 
 @WebSocketGateway({
   cors: {
@@ -48,6 +51,8 @@ export class SocketGateway
         userType: payload.userType ?? payload.role,
         branchId: payload.branchId ?? null,
       };
+      // Các phòng đều chứa đơn của mọi khách, học sinh không được vào phòng nào.
+      if (client.data.user.userType === UserType.STUDENT) return;
       if (client.data.user.branchId) {
         void client.join(SOCKET_ROOMS.branchKitchen(client.data.user.branchId));
       }
@@ -55,7 +60,7 @@ export class SocketGateway
       void client.disconnect(true);
       return;
     }
-    if (!['KITCHEN', 'HEAD_CHEF'].includes(client.data.user.userType)) {
+    if (!KITCHEN_ROLES.includes(client.data.user.userType)) {
       void client.join(SOCKET_ROOMS.ALL_ORDERS);
       void client.join(SOCKET_ROOMS.DASHBOARD);
     }
@@ -70,8 +75,9 @@ export class SocketGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() payload?: { branchId?: string; orderId?: string },
   ) {
-    if (['KITCHEN', 'HEAD_CHEF'].includes(client.data.user?.userType))
-      return { ok: true };
+    if (client.data.user?.userType === UserType.STUDENT)
+      return { ok: false, error: 'STUDENT_ORDERS_FORBIDDEN' };
+    if (KITCHEN_ROLES.includes(client.data.user?.userType)) return { ok: true };
     if (!client.data.user?.branchId) void client.join(SOCKET_ROOMS.ALL_ORDERS);
 
     const branchId = client.data.user?.branchId || payload?.branchId;
@@ -114,7 +120,10 @@ export class SocketGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() payload?: { branchId?: string },
   ) {
-    if (['KITCHEN', 'HEAD_CHEF'].includes(client.data.user?.userType)) {
+    if (client.data.user?.userType === UserType.STUDENT) {
+      return { ok: false, error: 'STUDENT_DASHBOARD_FORBIDDEN' };
+    }
+    if (KITCHEN_ROLES.includes(client.data.user?.userType)) {
       return { ok: false, error: 'KITCHEN_DASHBOARD_FORBIDDEN' };
     }
     if (!client.data.user?.branchId) void client.join(SOCKET_ROOMS.DASHBOARD);
