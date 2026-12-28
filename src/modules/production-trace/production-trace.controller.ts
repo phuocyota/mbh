@@ -120,7 +120,7 @@ export class ProductionTraceController {
         : [],
       this.db.query(
         `SELECT DISTINCT 'LOT' AS type, l.id, m.product_id AS "productId", l.lot_code AS label,
-           l.expires_at AS "expiresAt"
+           l.expires_at::text AS "expiresAt"
          FROM stock_receipt_export e
          JOIN stock_movements m ON m.reference_id=e.id
          JOIN stock_lots l ON l.id=m.lot_id
