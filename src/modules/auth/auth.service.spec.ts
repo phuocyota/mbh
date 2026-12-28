@@ -95,3 +95,79 @@ describe('AuthService kitchen login', () => {
     expect(jwt.sign).not.toHaveBeenCalled();
   });
 });
+
+describe('AuthService central login', () => {
+  const password = 'test-password';
+  let service: AuthService;
+  let user: any;
+  let customers: any;
+  let jwt: any;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    user = {
+      id: 'u1',
+      email: 'someone@example.test',
+      passwordHash: 'hash',
+      role: USER_ROLE.STUDENT,
+      status: COMMON_STATUS.ACTIVE,
+      branchId: 'b1',
+    };
+    customers = {
+      findUserIdByStudentCode: jest.fn().mockResolvedValue('u1'),
+      getStudentInfoByUserId: jest.fn().mockResolvedValue({ walletBalance: 5 }),
+    };
+    jwt = { sign: jest.fn().mockReturnValue('signed-token') };
+    service = new AuthService(
+      {
+        findByEmail: jest.fn().mockImplementation(async () => user),
+        findById: jest.fn().mockImplementation(async () => user),
+      } as any,
+      customers,
+      jwt,
+      { findOne: jest.fn().mockResolvedValue({ id: 'e1' }) } as any,
+    );
+    (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+  });
+
+  it.each(Object.values(USER_ROLE))('logs in %s by email', async (role) => {
+    user.role = role;
+    await expect(
+      service.loginAny({ username: ` ${user.email} `, password }),
+    ).resolves.toMatchObject({ accessToken: 'signed-token', userType: role });
+  });
+
+  it('logs in a student by student code', async () => {
+    await expect(
+      service.loginAny({ username: 'STU5000', password }),
+    ).resolves.toMatchObject({ userType: USER_ROLE.STUDENT, walletBalance: 5 });
+    expect(customers.findUserIdByStudentCode).toHaveBeenCalledWith('STU5000');
+  });
+
+  it('keeps the working-employee check for kitchen accounts', async () => {
+    user.role = USER_ROLE.KITCHEN;
+    user.branchId = null;
+    await expect(
+      service.loginAny({ username: user.email, password }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it.each(Object.values(USER_ROLE))(
+    'rejects %s with a wrong password',
+    async (role) => {
+      user.role = role;
+      (bcrypt.compare as jest.Mock).mockResolvedValue(false);
+      await expect(
+        service.loginAny({ username: user.email, password }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(jwt.sign).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects an unknown email', async () => {
+    user = null;
+    await expect(
+      service.loginAny({ username: 'nobody@example.test', password }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+});

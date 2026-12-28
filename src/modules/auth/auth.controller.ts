@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation, ApiResponse, ApiBody } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { AdminLoginDto } from './dto/admin-login.dto';
 import { CashierLoginDto } from './dto/cashier-login.dto';
+import { LoginDto } from './dto/login.dto';
 import { StudentLoginDto } from './dto/student-login.dto';
 
 @ApiTags('Auth')
@@ -37,6 +38,22 @@ export class AuthController {
       registerDto.password,
       registerDto.fullName,
     );
+  }
+
+  @ApiOperation({
+    summary:
+      'Central login for every role with email or student code; userType in the response decides the destination site',
+  })
+  @ApiBody({ type: LoginDto })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Login successful, same response as the role-specific login endpoint',
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @Post('login')
+  async loginAny(@Body() dto: LoginDto) {
+    return this.authService.loginAny(dto);
   }
 
   @ApiOperation({ summary: 'Student login with card or email/password' })

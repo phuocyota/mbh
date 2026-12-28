@@ -103,6 +103,32 @@ export class AuthService {
     return this.login(userWithoutPassword, deviceId);
   }
 
+  /** Đăng nhập chung: tìm vai trò rồi giao cho luồng đăng nhập riêng của vai trò đó. */
+  async loginAny(dto: {
+    username: string;
+    password: string;
+    deviceId?: string;
+  }) {
+    const username = dto.username.trim();
+    const { password, deviceId } = dto;
+    if (!username.includes('@')) {
+      return this.loginStudent({ username, password, deviceId });
+    }
+
+    const user = await this.userService.findByEmail(username);
+    switch (user?.role) {
+      case USER_ROLE.STUDENT:
+        return this.loginStudent({ username, password, deviceId });
+      case USER_ROLE.CASHIER:
+        return this.loginCashier({ email: username, password, deviceId });
+      case USER_ROLE.KITCHEN:
+      case USER_ROLE.HEAD_CHEF:
+        return this.loginKitchen({ email: username, password, deviceId });
+      default:
+        return this.loginAdmin({ email: username, password });
+    }
+  }
+
   async loginStudent(dto: {
     cardId?: string;
     username?: string;
