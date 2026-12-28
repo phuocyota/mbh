@@ -22,7 +22,8 @@ Các cờ `includeTimeline`, `includeMovements`, `includeConsumption`, `includeR
 
 ## Nguyên/nhiên liệu
 
-Giữ nguyên `lot`, `product`, `location`, `origin`, `movements`, `consumption`, `recipe`, `timeline`.
+Giữ nguyên `lot`, `product`, `location`, `origin`, `consumption`, `recipe`, `timeline`.
+API công khai không trả số tồn kho: bỏ `quantities`, `movements`, `quantity` trong `lot`/`origin`, và `quantity`/`cumulativeQuantity` trong `timeline[].detail`.
 Bổ sung các trường ở cấp response data:
 
 | Trường | Ý nghĩa |

@@ -47,6 +47,29 @@ describe('Public stock trace API', () => {
       expect.objectContaining({ lotId }),
     );
   });
+  it('không lộ số tồn kho cho khách nhưng giữ thông tin nguồn gốc', async () => {
+    service.getFullTrace.mockResolvedValueOnce({
+      lot: { code: 'L1', quantity: 98765, expiresAt: '2027-01-01' },
+      quantities: { balance: 98765 },
+      movements: [{ quantity: 98765 }],
+      origin: { quantity: 98765, supplier: { name: 'NCC' } },
+      inputs: [{ lotId: 'i', origin: { quantity: 98765, receiptCode: 'NK1' } }],
+      timeline: [
+        { type: 'INBOUND', detail: { quantity: 98765, cumulativeQuantity: 98765, stockName: 'Kho' } },
+      ],
+    } as any);
+    const { body } = await request(app.getHttpServer())
+      .get('/stock-trace/full')
+      .query({ lotId })
+      .expect(200);
+    expect(JSON.stringify(body)).not.toContain('98765');
+    expect(body).toEqual({
+      lot: { code: 'L1', expiresAt: '2027-01-01' },
+      origin: { supplier: { name: 'NCC' } },
+      inputs: [{ lotId: 'i', origin: { receiptCode: 'NK1' } }],
+      timeline: [{ type: 'INBOUND', detail: { stockName: 'Kho' } }],
+    });
+  });
   it.each(['batchId', 'unitId'])(
     'requires lotId instead of %s',
     async (field) => {
