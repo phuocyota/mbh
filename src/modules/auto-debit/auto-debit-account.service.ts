@@ -23,7 +23,10 @@ import {
   AutoDebitGatewayService,
   EpayResult,
 } from './auto-debit-gateway.service';
-import { RegisterAutoDebitDto } from './dto/auto-debit.dto';
+import {
+  AUTO_DEBIT_TERMS_VERSION,
+  RegisterAutoDebitDto,
+} from './dto/auto-debit.dto';
 
 /** OTP hết hạn hoặc sai quá số lần: phải đăng ký lại từ đầu. */
 const OTP_DEAD_CODES = ['13', '14'];
@@ -76,6 +79,7 @@ export class AutoDebitAccountService {
         sourceName: dto.sourceName,
         status: AUTO_DEBIT_ACCOUNT_STATUS.PENDING_OTP,
         termsAcceptedAt: new Date(),
+        termsVersion: AUTO_DEBIT_TERMS_VERSION,
         createdBy: userId,
       }),
     );

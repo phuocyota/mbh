@@ -39,6 +39,9 @@ export class AutoDebitAccount extends LedgerBaseEntity {
   @Column('varchar', { name: 'epay_request_id', length: 50, nullable: true })
   epayRequestId: string | null;
   @Column('timestamptz', { name: 'terms_accepted_at' }) termsAcceptedAt: Date;
+  /** Bản điều khoản EPAY khách đồng ý khi liên kết; null với liên kết cũ. */
+  @Column('varchar', { name: 'terms_version', length: 20, nullable: true })
+  termsVersion: string | null;
 }
 
 /** Một lệnh trích nợ cho một đơn; ghi xuống DB trước khi gọi EPAY. */
