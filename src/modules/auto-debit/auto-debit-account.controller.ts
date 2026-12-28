@@ -63,6 +63,14 @@ export class AutoDebitAccountController {
     return this.service.confirmRegister(user.userId, id, dto.otp);
   }
 
+  @Post(':id/check')
+  @ApiOperation({
+    summary: 'Hỏi kết quả xác nhận ZaloPay, FE gọi lặp mỗi 3 giây',
+  })
+  check(@User() user: JwtPayload, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.checkZaloPay(user.userId, id);
+  }
+
   @Post(':id/cancel')
   @ApiOperation({ summary: 'Huỷ liên kết' })
   cancel(@User() user: JwtPayload, @Param('id', ParseUUIDPipe) id: string) {
