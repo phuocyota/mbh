@@ -7,7 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomInt } from 'crypto';
-import { Repository } from 'typeorm';
+import { MoreThan, Repository } from 'typeorm';
 import {
   AUTO_DEBIT_ACCOUNT_STATUS,
   AUTO_DEBIT_TRANSACTION_STATUS,
@@ -26,10 +26,16 @@ import {
 import {
   AUTO_DEBIT_TERMS_VERSION,
   RegisterAutoDebitDto,
+  ZALOPAY_BANK_CODE,
+  ZALOPAY_REDIRECT_URL,
 } from './dto/auto-debit.dto';
 
 /** OTP hết hạn hoặc sai quá số lần: phải đăng ký lại từ đầu. */
 const OTP_DEAD_CODES = ['13', '14'];
+/** 6001 của ZaloPay: khách chưa xác nhận trong app. */
+const WAITING_CODES = ['99', '66'];
+/** Còn tự hỏi lại kết quả ZaloPay khi khách đã đóng trang chờ. */
+const ZALOPAY_RECHECK_MS = 24 * 3_600_000;
 
 @Injectable()
 export class AutoDebitAccountService {
@@ -57,7 +63,10 @@ export class AutoDebitAccountService {
   }
 
   async getMine(userId: string) {
-    const account = await this.findActive(await this.customerId(userId));
+    const customerId = await this.customerId(userId);
+    const account =
+      (await this.findActive(customerId)) ??
+      (await this.recoverZaloPay(customerId));
     return account ? this.toView(account) : null;
   }
 
@@ -99,6 +108,9 @@ export class AutoDebitAccountService {
         expiryDate: `${new Date().getFullYear() + 10}1231`,
         email: dto.email,
         cardType: dto.cardType,
+        ...(dto.bankCode === ZALOPAY_BANK_CODE
+          ? { redirect_url: ZALOPAY_REDIRECT_URL }
+          : {}),
       },
     );
     if (result.errorCode !== '00') {
@@ -130,6 +142,21 @@ export class AutoDebitAccountService {
     }
     if (result.errorCode !== '00') this.reject(result);
     return this.activate(account, result);
+  }
+
+  /** FE gọi lặp trong lúc chờ khách xác nhận trên app ZaloPay. */
+  async checkZaloPay(userId: string, id: string) {
+    const account = await this.accounts.findOne({
+      where: {
+        id,
+        customerId: await this.customerId(userId),
+        bankCode: ZALOPAY_BANK_CODE,
+      },
+    });
+    if (!account) {
+      throw new NotFoundException('Không tìm thấy tài khoản liên kết');
+    }
+    return this.toView(await this.resolveZaloPay(account));
   }
 
   async cancel(userId: string, id: string) {
@@ -176,6 +203,56 @@ export class AutoDebitAccountService {
     return this.markCancelled(account);
   }
 
+  /** Khách xác nhận xong nhưng đã đóng trang chờ thì ghi nhận ở lần mở sau. */
+  private async recoverZaloPay(customerId: string) {
+    const pending = await this.accounts.findOne({
+      where: {
+        customerId,
+        bankCode: ZALOPAY_BANK_CODE,
+        status: AUTO_DEBIT_ACCOUNT_STATUS.PENDING_OTP,
+        createdAt: MoreThan(new Date(Date.now() - ZALOPAY_RECHECK_MS)),
+      },
+      order: { createdAt: 'DESC' },
+    });
+    if (!pending) return null;
+    try {
+      const account = await this.resolveZaloPay(pending);
+      return account.status === AUTO_DEBIT_ACCOUNT_STATUS.ACTIVE
+        ? account
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async resolveZaloPay(account: AutoDebitAccount) {
+    if (
+      account.status !== AUTO_DEBIT_ACCOUNT_STATUS.PENDING_OTP ||
+      !account.epayRequestId
+    ) {
+      return account;
+    }
+    const result = await this.gateway.send(
+      '6001',
+      this.gateway.newReferenceId(),
+      {
+        bank_cd: account.bankCode,
+        contract_id: account.contractId,
+        requestId: account.epayRequestId,
+      },
+    );
+    if (WAITING_CODES.includes(result.errorCode)) return account;
+    if (result.errorCode !== '00') {
+      // Chỉ đổi khi còn chờ, tránh đè lên lần hỏi song song đã thành công.
+      await this.accounts.update(
+        { id: account.id, status: AUTO_DEBIT_ACCOUNT_STATUS.PENDING_OTP },
+        { status: AUTO_DEBIT_ACCOUNT_STATUS.FAILED },
+      );
+      this.reject(result);
+    }
+    return this.markActive(account, result);
+  }
+
   private confirmOtp(pcode: string, account: AutoDebitAccount, otp: string) {
     if (!account.epayRequestId) {
       throw new BadRequestException('Không có yêu cầu nào đang chờ OTP');
@@ -189,10 +266,14 @@ export class AutoDebitAccountService {
   }
 
   private async activate(account: AutoDebitAccount, result: EpayResult) {
+    return this.toView(await this.markActive(account, result));
+  }
+
+  private markActive(account: AutoDebitAccount, result: EpayResult) {
     account.sourceId = this.requireField(result, 'sourceId');
     account.epayRequestId = null;
     account.status = AUTO_DEBIT_ACCOUNT_STATUS.ACTIVE;
-    return this.toView(await this.accounts.save(account));
+    return this.accounts.save(account);
   }
 
   private async markCancelled(account: AutoDebitAccount) {
@@ -256,9 +337,13 @@ export class AutoDebitAccountService {
       sourceNumberLast4: account.sourceNumberLast4,
       sourceName: account.sourceName,
       status: account.status,
-      otpRequired: Boolean(otp),
-      otpExpiresInSeconds: otp?.otp_expired ? Number(otp.otp_expired) : null,
+      otpRequired: Boolean(otp) && !otp?.confirmLink,
+      // ZaloPay trả otp_expired = true thay vì số giây.
+      otpExpiresInSeconds:
+        Number(otp?.otp_expired) > 1 ? Number(otp?.otp_expired) : null,
       otpTryTimes: otp?.try_times ? Number(otp.try_times) : null,
+      confirmLink: otp?.confirmLink ?? null,
+      confirmDeepLink: otp?.confirm_deepLink ?? null,
     };
   }
 }

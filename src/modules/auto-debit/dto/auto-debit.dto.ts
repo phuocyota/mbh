@@ -10,8 +10,14 @@ import {
   MaxLength,
 } from 'class-validator';
 
-/** Đợt đầu chỉ mở MB. */
-export const AUTO_DEBIT_BANK_CODES = ['970422'];
+/** Ví ZaloPay: xác nhận trong app ZaloPay qua link/QR, không có OTP. */
+export const ZALOPAY_BANK_CODE = 'ZALOPAY';
+
+export const AUTO_DEBIT_BANK_CODES = ['970422', ZALOPAY_BANK_CODE];
+
+/** Trang phụ huynh mà app ZaloPay quay về sau khi xác nhận. */
+export const ZALOPAY_REDIRECT_URL =
+  'https://fe.parent.kidocanteen.kidoedu.vn/bank-link?from=zalopay';
 
 /** Bản điều khoản EPAY hiện hành (Auto Debit_EPAY_TnC_update 221226). */
 export const AUTO_DEBIT_TERMS_VERSION = '221226';
@@ -33,7 +39,9 @@ export class RegisterAutoDebitDto {
   @IsIn(['0', '1'])
   cardType: string;
 
-  @ApiProperty({ description: 'Số tài khoản hoặc số thẻ' })
+  @ApiProperty({
+    description: 'Số tài khoản hoặc số thẻ; với ZaloPay là số điện thoại ví',
+  })
   @Matches(/^[0-9A-Za-z]{6,25}$/)
   sourceNumber: string;
 
