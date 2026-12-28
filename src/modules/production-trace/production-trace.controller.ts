@@ -60,6 +60,78 @@ export class ProductionTraceController {
     return { batch, plan };
   }
 
+  /** Phiếu bếp của đơn và các mẻ đã gắn với phiếu đó. */
+  private async orderWorkflow(order: Order) {
+    const ticket = await this.db
+      .getRepository(KitchenOrderTicket)
+      .findOneBy({ orderId: order.id, branchId: order.branchId });
+    if (!ticket) return { ticket, ids: [] as string[] };
+    const flow = await this.db.getRepository(KitchenOperation).findOneBy({
+      branchId: order.branchId,
+      kind: 'task-flow',
+      parentId: ticket.id,
+    });
+    const payload = flow?.payload || {};
+    const list = (value: any) => (Array.isArray(value) ? value : []);
+    const ids: string[] = [
+      ...new Set<string>(
+        [
+          ...list(payload.batchIds),
+          ...list(payload.received).map((row: any) => row.batchId),
+          ...list(payload.rounds).flatMap((round: any) =>
+            list(round.received).map((row: any) => row.batchId),
+          ),
+        ].filter((id: unknown) => typeof id === 'string' && isUUID(id)),
+      ),
+    ];
+    return { ticket, ids };
+  }
+
+  @Get('orders/:orderId/codes')
+  @ApiOperation({
+    summary:
+      'Mã QR truy xuất của các sản phẩm trong đơn: thành phẩm bếp nấu (UNIT) và lô hàng bán sẵn (LOT)',
+  })
+  async orderCodes(
+    @Req() req: any,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    const order = await this.db.getRepository(Order).findOneBy({ id: orderId });
+    if (!order) throw new NotFoundException('ORDER_NOT_FOUND');
+    resolveStockBranch(req.user, order.branchId);
+    const { ticket, ids } = await this.orderWorkflow(order);
+    const [units, lots] = await Promise.all([
+      ticket
+        ? this.db.query(
+            `SELECT 'UNIT' AS type, id, product_id AS "productId", serial::text AS label,
+               expires_at AS "expiresAt", total
+             FROM (
+               SELECT u.*, ROW_NUMBER() OVER w AS position,
+                 (COUNT(*) OVER (PARTITION BY u.product_id))::int AS total
+               FROM finished_units u
+               JOIN kitchen_production_batches b ON b.id=u.batch_id
+               WHERE u.branch_id=$1::uuid
+                 AND (b.details->>'workflowTicketId'=$2 OR b.id=ANY($3::uuid[]))
+               WINDOW w AS (PARTITION BY u.product_id ORDER BY b.created_at, b.id, u.serial)
+             ) units
+             WHERE position<=20 ORDER BY product_id, position`,
+            [order.branchId, ticket.id, ids],
+          )
+        : [],
+      this.db.query(
+        `SELECT DISTINCT 'LOT' AS type, l.id, m.product_id AS "productId", l.lot_code AS label,
+           l.expires_at AS "expiresAt"
+         FROM stock_receipt_export e
+         JOIN stock_movements m ON m.reference_id=e.id
+         JOIN stock_lots l ON l.id=m.lot_id
+         WHERE e.reference_type='order' AND e.reference_id=$1 AND e.branch_id=$2
+         ORDER BY l.lot_code`,
+        [order.id, order.branchId],
+      ),
+    ]);
+    return { orderId, codes: [...units, ...lots] };
+  }
+
   @Get('orders/:orderId/products/:productId')
   @ApiOperation({
     summary:
@@ -83,30 +155,10 @@ export class ProductionTraceController {
     p.page = Math.min(1000000, Math.floor(p.page));
     p.size = Math.min(50, Math.floor(p.size));
     p.skip = (p.page - 1) * p.size;
-    const ticket = await this.db
-      .getRepository(KitchenOrderTicket)
-      .findOneBy({ orderId, branchId: order.branchId });
+    const { ticket, ids } = await this.orderWorkflow(order);
     let batches: KitchenProductionBatch[] = [],
       total = 0;
     if (ticket) {
-      const flow = await this.db.getRepository(KitchenOperation).findOneBy({
-        branchId: order.branchId,
-        kind: 'task-flow',
-        parentId: ticket.id,
-      });
-      const payload = flow?.payload || {};
-      const list = (value: any) => (Array.isArray(value) ? value : []);
-      const ids = [
-        ...new Set(
-          [
-            ...list(payload.batchIds),
-            ...list(payload.received).map((row: any) => row.batchId),
-            ...list(payload.rounds).flatMap((round: any) =>
-              list(round.received).map((row: any) => row.batchId),
-            ),
-          ].filter((id: unknown) => typeof id === 'string' && isUUID(id)),
-        ),
-      ];
       const query = this.db
         .getRepository(KitchenProductionBatch)
         .createQueryBuilder('b')

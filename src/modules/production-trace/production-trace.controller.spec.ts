@@ -3,6 +3,9 @@ import { FinishedUnit } from '../../entities/finished-unit.entity';
 import {
   KitchenProductionBatch,
   KitchenMealPlan,
+  Order,
+  KitchenOrderTicket,
+  KitchenOperation,
   Product,
   StockLot,
   Stock,
@@ -84,5 +87,40 @@ describe('Production trace API scope and labels', () => {
       'CROSS_BRANCH_FORBIDDEN',
     );
     expect(trace.getFullTrace).not.toHaveBeenCalled();
+  });
+
+  describe('mã QR của đơn', () => {
+    const orderDb = (branchId: string, ticket: any): any => ({
+      query: jest.fn(async (sql: string) =>
+        sql.includes("'UNIT'") ? [{ type: 'UNIT', id: 'u' }] : [{ type: 'LOT', id: 'l' }],
+      ),
+      getRepository: (type: any) => ({
+        findOneBy: async () =>
+          type === Order
+            ? { id: 'order', branchId }
+            : type === KitchenOrderTicket
+              ? ticket
+              : type === KitchenOperation
+                ? null
+                : undefined,
+      }),
+    });
+    it('trả cả thành phẩm bếp nấu và lô hàng bán sẵn', async () => {
+      const db = orderDb('branch', { id: 'ticket' });
+      const result = await new ProductionTraceController(db, {} as any).orderCodes(actor, 'order');
+      expect(result.codes.map((c: any) => c.type)).toEqual(['UNIT', 'LOT']);
+    });
+    it('đơn không qua bếp chỉ tra lô', async () => {
+      const db = orderDb('branch', null);
+      const result = await new ProductionTraceController(db, {} as any).orderCodes(actor, 'order');
+      expect(result.codes.map((c: any) => c.type)).toEqual(['LOT']);
+    });
+    it('chặn đơn của chi nhánh khác trước khi tra mã', async () => {
+      const db = orderDb('foreign', null);
+      await expect(
+        new ProductionTraceController(db, {} as any).orderCodes(actor, 'order'),
+      ).rejects.toThrow('CROSS_BRANCH_FORBIDDEN');
+      expect(db.query).not.toHaveBeenCalled();
+    });
   });
 });

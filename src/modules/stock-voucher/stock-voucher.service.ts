@@ -1111,6 +1111,19 @@ export class StockVoucherService {
         toType = STOCK_PARTY_TYPE.STOCK;
       }
 
+      if (type === 'EXPORT' && dto.referenceType === 'order' && !(dtoItem as any).allocations) {
+        const allocations = await this.movements.allocateFefo(
+          manager,
+          branchStock!.id,
+          dtoItem.productId,
+          quantity,
+        );
+        if (allocations) {
+          (dtoItem as any).allocations = allocations;
+          (dtoItem as any).inputDetails.allocations = allocations;
+        }
+      }
+
       const detailData = {
         createdBy: dto.actorId,
         productId: dtoItem.productId,

@@ -12,6 +12,7 @@ import {
   StockLot,
   StockMovement,
 } from '../../entities';
+import { planFefo } from './fefo';
 
 export function localDate(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -96,6 +97,28 @@ export class StockMovementService {
     if (!row)
       row = await repo.save(repo.create({ stockId, productId, quantity: 0 }));
     return row;
+  }
+  /** Chọn lô hết hạn trước cho hàng bán qua đơn; undefined nếu hàng không quản lý lô. */
+  async allocateFefo(
+    manager: EntityManager,
+    stockId: string,
+    productId: string,
+    quantity: number,
+  ) {
+    const product = await manager
+      .getRepository(Product)
+      .findOneBy({ id: productId });
+    if (!product?.lotTrackingEnabled) return undefined;
+    const row = await this.lock(manager, stockId, productId);
+    const lots = await manager
+      .getRepository(StockLot)
+      .find({ where: { stockId, productId } });
+    const plan = planFefo(quantity, lots, localDate(), Math.max(0, Number(row.quantity)));
+    if (!plan.complete)
+      throw new ConflictException(
+        `${product.name} không đủ hàng còn hạn để bán (còn ${plan.availableQuantity}).`,
+      );
+    return plan.allocations;
   }
   async normalize(manager: EntityManager, product: Product, item: any) {
     const quantity = positive(item.quantity);

@@ -207,4 +207,41 @@ describe('lot stock invariants', () => {
     ).rejects.toBeInstanceOf(ConflictException);
     expect(total.quantity).toBe(7);
   });
+
+  describe('chọn lô khi bán qua đơn', () => {
+    const manager = (lotTrackingEnabled: boolean): any => ({
+      query: jest.fn(),
+      getRepository: (target: any) =>
+        target === Product
+          ? { findOneBy: async () => ({ name: 'Nước pepsi', lotTrackingEnabled }) }
+          : target === StockItem
+            ? { findOne: async () => ({ quantity: 18 }) }
+            : {
+                find: async () => [
+                  { id: 'expired', quantity: 3, expiresAt: '2020-01-01', createdAt: new Date(1) },
+                  { id: 'no-expiry', quantity: 10, expiresAt: null, createdAt: new Date(2) },
+                  { id: 'soon', quantity: 5, expiresAt: '2099-01-01', createdAt: new Date(3) },
+                ],
+              },
+    });
+    const service = new StockMovementService();
+    it('lấy lô sắp hết hạn trước và bỏ qua lô đã hết hạn', async () => {
+      await expect(
+        service.allocateFefo(manager(true), 'stock', 'product', 6),
+      ).resolves.toEqual([
+        { lotId: 'soon', quantity: 5 },
+        { lotId: 'no-expiry', quantity: 1 },
+      ]);
+    });
+    it('từ chối bán khi phần còn hạn không đủ', async () => {
+      await expect(
+        service.allocateFefo(manager(true), 'stock', 'product', 16),
+      ).rejects.toThrow('Nước pepsi không đủ hàng còn hạn để bán (còn 15).');
+    });
+    it('không chọn lô cho hàng không quản lý lô', async () => {
+      await expect(
+        service.allocateFefo(manager(false), 'stock', 'product', 1),
+      ).resolves.toBeUndefined();
+    });
+  });
 });

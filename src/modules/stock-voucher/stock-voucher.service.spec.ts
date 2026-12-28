@@ -149,6 +149,7 @@ describe('StockVoucherService', () => {
     lockProducts: jest.fn().mockResolvedValue(undefined),
     normalize: jest.fn(async (_m: any, _p: any, i: any) => Number(i.quantity)),
     change: jest.fn().mockResolvedValue({}),
+    allocateFefo: jest.fn().mockResolvedValue(undefined),
   };
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -1133,6 +1134,36 @@ describe('StockVoucherService', () => {
       expect(mockFinanceService.createMoneyVoucher).not.toHaveBeenCalled();
       expect(result).toBeDefined();
     });
+  });
+
+  it('ghi lô đã chọn vào phiếu xuất và tồn kho khi bán qua đơn', async () => {
+    const allocations = [{ lotId: 'lot-1', quantity: 2 }];
+    mockMovements.allocateFefo.mockResolvedValueOnce(allocations);
+
+    await service.createExportFromOrder(
+      {
+        id: 'order-id-lot',
+        branchId: 'branch-id-1',
+        orderCode: 'ORD-LOT',
+        totalAmount: 300,
+        items: [{ productId: 'product-id-2', quantity: 2, unitPrice: 150 }],
+      },
+      { method: 'WALLET', amount: 300 },
+    );
+
+    expect(mockRepositories.StockReceiptDetail.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inputDetails: expect.objectContaining({ allocations }),
+      }),
+    );
+    expect(mockMovements.change).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      'product-id-2',
+      -2,
+      expect.anything(),
+      expect.objectContaining({ allocations }),
+    );
   });
 
   describe('CreateStockVoucherDto validation', () => {
