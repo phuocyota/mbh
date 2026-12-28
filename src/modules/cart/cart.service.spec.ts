@@ -8,7 +8,7 @@ jest.mock('../customer/customer.service', () => ({
 }));
 
 import { CartService } from './cart.service';
-import { Cart, WalletTransaction } from '../../entities';
+import { Cart, Customer, WalletTransaction } from '../../entities';
 import { PAYMENT_METHOD } from '../../common/constant/constant';
 
 describe('CartService authenticated branch', () => {
@@ -30,6 +30,7 @@ describe('CartService authenticated branch', () => {
         },
       ],
     };
+    const customer: any = { id: 'customer-id' };
     let storedItems: any[] = [...cart.items];
     let charged = false;
     let queue: Promise<unknown> = Promise.resolve();
@@ -40,9 +41,11 @@ describe('CartService authenticated branch', () => {
         queue = result.catch(() => undefined);
         return result;
       }),
-      findOne: jest.fn(async (entity) =>
-        entity === Cart ? { ...cart } : null,
-      ),
+      findOne: jest.fn(async (entity) => {
+        if (entity === Cart) return { ...cart };
+        return entity === Customer ? customer : null;
+      }),
+      query: jest.fn().mockResolvedValue([{ today: '40000', month: '40000' }]),
       find: jest.fn(async () => [...storedItems]),
       delete: jest.fn(async () => {
         storedItems = [];
@@ -90,6 +93,7 @@ describe('CartService authenticated branch', () => {
     return {
       service,
       cart,
+      customer,
       autoDebitPaymentService,
       cartRepository,
       customerService,
@@ -141,6 +145,28 @@ describe('CartService authenticated branch', () => {
       customerId: 'customer-id',
       createdBy: 'user-id',
     });
+  });
+
+  it('keeps the cart and creates no order when over the spending limit', async () => {
+    const c = createContext();
+    c.customer.dailySpendingLimit = '50000.00';
+    await expect(
+      c.service.completeCart('user-id', {}, 'STUDENT', branchId),
+    ).rejects.toThrow('Vượt hạn mức chi tiêu ngày');
+    expect(c.orderService.createOrder).not.toHaveBeenCalled();
+    expect(c.getStoredItems()).toEqual(c.cart.items);
+  });
+
+  it('does not apply the spending limit to cash orders', async () => {
+    const c = createContext();
+    c.customer.dailySpendingLimit = '50000.00';
+    await c.service.completeCart(
+      'user-id',
+      { paymentMethod: PAYMENT_METHOD.CASH },
+      'STUDENT',
+      branchId,
+    );
+    expect(c.orderService.createOrder).toHaveBeenCalled();
   });
 
   it('debits the linked account instead of the wallet', async () => {

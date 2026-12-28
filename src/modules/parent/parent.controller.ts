@@ -1,4 +1,4 @@
-import { Controller, Get, UseGuards, Req } from '@nestjs/common';
+import { Body, Controller, Get, Put, UseGuards, Req } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -9,6 +9,7 @@ import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ParentService } from './parent.service';
 import { ParentHomeResponseDto } from './dto/parent-home-response.dto';
+import { UpdateSpendingLimitDto } from './dto/spending-limit.dto';
 
 interface AuthenticatedRequest extends Request {
   user: {
@@ -41,5 +42,20 @@ export class ParentController {
   ): Promise<ParentHomeResponseDto> {
     const userId = req.user.userId;
     return this.parentService.getParentHome(userId);
+  }
+
+  @Get('spending-limit')
+  @ApiOperation({ summary: 'Hạn mức chi tiêu và số đã chi trong ngày/tháng' })
+  getSpendingLimit(@Req() req: AuthenticatedRequest) {
+    return this.parentService.getSpendingLimit(req.user.userId);
+  }
+
+  @Put('spending-limit')
+  @ApiOperation({ summary: 'Đặt hạn mức chi tiêu, cần nhập lại mật khẩu' })
+  updateSpendingLimit(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateSpendingLimitDto,
+  ) {
+    return this.parentService.updateSpendingLimit(req.user.userId, dto);
   }
 }

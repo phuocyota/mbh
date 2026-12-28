@@ -10,7 +10,10 @@ describe('AutoDebitPaymentService', () => {
       paymentStatus: 'UNPAID',
     };
     let row: any = null;
+    const customer: any = { id: 'customer-id' };
     const manager: any = {
+      findOne: jest.fn(async () => customer),
+      query: jest.fn().mockResolvedValue([{ today: '30000', month: '30000' }]),
       create: (_entity: any, value: any) => value,
       save: jest.fn(async (_entity: any, value: any) => {
         row = { id: 'tx-id', appliedAt: null, checkedAt: null, ...value };
@@ -76,7 +79,14 @@ describe('AutoDebitPaymentService', () => {
       orderService,
       { emitOrderUpdated: jest.fn() } as any,
     );
-    return { service, order, gateway, orderService, getRow: () => row };
+    return {
+      service,
+      order,
+      customer,
+      gateway,
+      orderService,
+      getRow: () => row,
+    };
   };
   const pay = (c: any) => c.service.payOrder('order-id', 'customer', 'user');
 
@@ -109,6 +119,27 @@ describe('AutoDebitPaymentService', () => {
     expect(c.getRow().status).toBe('SUCCESS');
     expect(c.order.paymentStatus).toBe('PAID');
     expect(c.gateway.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not debit an order over the spending limit', async () => {
+    const c = createContext();
+    c.customer.dailySpendingLimit = '50000.00';
+    await expect(pay(c)).rejects.toThrow('Vượt hạn mức chi tiêu ngày');
+    expect(c.getRow()).toBeNull();
+    expect(c.gateway.send).not.toHaveBeenCalled();
+  });
+
+  it('does not create a POS order over the spending limit', async () => {
+    const c = createContext();
+    c.customer.dailySpendingLimit = '50000.00';
+    await expect(
+      c.service.createPosOrder({
+        customerId: 'customer',
+        createdBy: 'user',
+        payment: { method: 'WALLET', amount: 25000 },
+      } as any),
+    ).rejects.toThrow('Vượt hạn mức chi tiêu ngày');
+    expect(c.orderService.createPosOrder).not.toHaveBeenCalled();
   });
 
   it('applies a repeated callback once', async () => {

@@ -5,12 +5,13 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import { Cart, CartItem, WalletTransaction } from '../../entities';
+import { Cart, CartItem, Customer, WalletTransaction } from '../../entities';
 import { OrderService } from '../orders/order.service';
 import { AutoDebitPaymentService } from '../orders/auto-debit-payment.service';
 import { CompleteCartDto } from './dto/complete-cart.dto';
 import { ProductService } from '../products/product.service';
 import { CustomerService } from '../customer/customer.service';
+import { assertWithinSpendingLimit } from '../wallet/spending-limit';
 import {
   CART_NEXT_ACTION,
   ORDER_STATUS,
@@ -279,6 +280,18 @@ export class CartService {
   ) {
     const totalAmount = Number(cartWithItems.totalAmount);
     const paymentMethod = dto.paymentMethod ?? PAYMENT_METHOD.WALLET;
+
+    // Kiểm tra trước để không để lại đơn treo; lúc trừ tiền sẽ kiểm tra lại.
+    if (paymentMethod === PAYMENT_METHOD.WALLET && cartWithItems.customerId) {
+      const { manager } = this.cartRepository;
+      await assertWithinSpendingLimit(
+        manager,
+        await manager.findOne(Customer, {
+          where: { id: cartWithItems.customerId },
+        }),
+        totalAmount,
+      );
+    }
 
     const order = await this.orderService.createOrder({
       branchId,

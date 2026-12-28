@@ -36,6 +36,23 @@ export class Customer extends BaseEntity {
   })
   debtLimit: number;
 
+  /** Hạn mức đơn trả bằng ví hoặc trích nợ do phụ huynh đặt; null = không giới hạn. */
+  @Column('numeric', {
+    precision: 12,
+    scale: 2,
+    nullable: true,
+    name: 'daily_spending_limit',
+  })
+  dailySpendingLimit: number | null;
+
+  @Column('numeric', {
+    precision: 12,
+    scale: 2,
+    nullable: true,
+    name: 'monthly_spending_limit',
+  })
+  monthlySpendingLimit: number | null;
+
   @Column('uuid', { nullable: true, name: 'user_id', unique: true })
   userId: string;
 

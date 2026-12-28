@@ -1,5 +1,10 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import * as bcrypt from 'bcrypt';
 import { Repository, Between } from 'typeorm';
 import { Customer } from '../../entities/customer.entity';
 import { Wallet } from '../../entities/wallet.entity';
@@ -24,6 +29,8 @@ import {
   ORDER_STATUS,
   WALLET_TRANSACTION_TYPE,
 } from '../../common/constant/constant';
+import { getSpending } from '../wallet/spending-limit';
+import { UpdateSpendingLimitDto } from './dto/spending-limit.dto';
 
 const ORDER_STATUS_TEXT: Record<number, string> = {
   [ORDER_STATUS.CANCELLED]: 'Đã hủy',
@@ -96,6 +103,48 @@ export class ParentService {
       recentHistory,
       statistics,
     };
+  }
+
+  async getSpendingLimit(userId: string) {
+    const customer = await this.findCustomer(userId);
+    const spent = await getSpending(
+      this.customerRepository.manager,
+      customer.id,
+    );
+    return {
+      dailyLimit: this.toLimit(customer.dailySpendingLimit),
+      monthlyLimit: this.toLimit(customer.monthlySpendingLimit),
+      spentToday: spent.today,
+      spentThisMonth: spent.month,
+    };
+  }
+
+  async updateSpendingLimit(userId: string, dto: UpdateSpendingLimitDto) {
+    const customer = await this.findCustomer(userId);
+    const user = await this.userRepository.findOne({ where: { id: userId } });
+    if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) {
+      throw new BadRequestException('Mật khẩu không đúng');
+    }
+    await this.customerRepository.update(customer.id, {
+      dailySpendingLimit: dto.dailyLimit,
+      monthlySpendingLimit: dto.monthlyLimit,
+      updatedBy: userId,
+    });
+    return this.getSpendingLimit(userId);
+  }
+
+  private async findCustomer(userId: string): Promise<Customer> {
+    const customer = await this.customerRepository.findOne({
+      where: { userId },
+    });
+    if (!customer) {
+      throw new NotFoundException('Customer not found for this user');
+    }
+    return customer;
+  }
+
+  private toLimit(value: number | null): number | null {
+    return value === null ? null : Number(value);
   }
 
   private async getUserInfo(customer: Customer): Promise<UserHomeDto> {

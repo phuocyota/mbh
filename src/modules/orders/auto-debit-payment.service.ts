@@ -18,6 +18,7 @@ import {
   AUTO_DEBIT_TRANSACTION_STATUS as STATUS,
   AutoDebitAccount,
   AutoDebitTransaction,
+  Customer,
   Order,
 } from '../../entities';
 import { AutoDebitAccountService } from '../auto-debit/auto-debit-account.service';
@@ -28,6 +29,7 @@ import {
   interpretSubmit,
 } from '../auto-debit/auto-debit.rules';
 import { SocketService } from '../socket/socket.service';
+import { assertWithinSpendingLimit } from '../wallet/spending-limit';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { OrderService } from './order.service';
 
@@ -70,6 +72,14 @@ export class AutoDebitPaymentService implements OnModuleInit, OnModuleDestroy {
       (await this.accountService.findActive(dto.customerId));
     if (!linked) return this.orderService.createPosOrder(dto);
 
+    // Kiểm tra trước để không để lại đơn treo; payOrder kiểm tra lại khi đã khoá.
+    const { manager } = this.transactions;
+    await assertWithinSpendingLimit(
+      manager,
+      await manager.findOne(Customer, { where: { id: dto.customerId } }),
+      payment.amount,
+    );
+
     const order = await this.orderService.createPosOrder(
       {
         ...dto,
@@ -102,6 +112,11 @@ export class AutoDebitPaymentService implements OnModuleInit, OnModuleDestroy {
     // Ghi lệnh trước khi gọi EPAY để không mất dấu tiền đã trừ khi timeout.
     const transaction = await this.transactions.manager.transaction(
       async (manager) => {
+        const customer = await manager.findOne(Customer, {
+          where: { id: customerId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        await assertWithinSpendingLimit(manager, customer, amount);
         await manager.update(Order, orderId, {
           paymentMethod: AUTO_DEBIT_PAYMENT_METHOD,
         });

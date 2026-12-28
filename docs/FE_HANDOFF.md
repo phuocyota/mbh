@@ -2089,3 +2089,12 @@ socket.on('customer:debt-paid', ({ customerId, transactionId }) => {
 - Emitted after the database transaction commits for cash/bank debt collection, including partial repayment and wallet topups that recover debt.
 - Failed transactions and topups that do not recover debt do not emit this event.
 - Reload current data after reconnecting; missed events are not replayed.
+
+## Hạn mức chi tiêu ngày/tháng (phụ huynh)
+
+- `GET /parent/spending-limit` trả `{ dailyLimit, monthlyLimit, spentToday, spentThisMonth }` (VNĐ). Limit `null` = không giới hạn, `0` = chặn hết.
+- `PUT /parent/spending-limit` nhận `{ dailyLimit, monthlyLimit, password }`: phải gửi đủ hai limit (số nguyên ≥ 0 hoặc `null`) và mật khẩu tài khoản. Sai mật khẩu trả 400 `Mật khẩu không đúng`.
+- Áp dụng cho đơn trả bằng ví và trích nợ tự động; tiền mặt và MoMo không bị chặn. Ngày/tháng tính theo giờ Việt Nam.
+- Khi vượt, `POST /cart/me/complete` và API tạo/thanh toán đơn trả 400 `Vượt hạn mức chi tiêu ngày: còn 10.000đ, đơn này 25.000đ` (hoặc `tháng`). Giỏ hàng được giữ nguyên.
+- Đơn đã huỷ hoặc hoàn toàn bộ không tính vào số đã chi; đơn hoàn một phần vẫn tính đủ.
+- Không dùng `statistics.week/month.limit` của `GET /parent/home` làm hạn mức: đó là giới hạn nợ.

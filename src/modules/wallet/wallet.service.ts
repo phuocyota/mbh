@@ -42,6 +42,7 @@ export interface TopupResult {
 }
 
 type DebtCollectionPaymentMethod = 'CASH' | 'BANK';
+import { assertWithinSpendingLimit } from './spending-limit';
 
 @Injectable()
 export class WalletService extends BaseService<Wallet> {
@@ -523,6 +524,8 @@ export class WalletService extends BaseService<Wallet> {
         ERROR_MESSAGES.NOT_FOUND_WITH_ID('Customer', customerId),
       );
     }
+
+    await assertWithinSpendingLimit(manager, customer, amount);
 
     let wallet = await walletRepository.findOne({
       where: { customerId },

@@ -163,6 +163,18 @@ describe('WalletService credit flows', () => {
     },
   );
 
+  it('does not charge the wallet over the spending limit', async () => {
+    const context = createContext({ balance: 100000 });
+    Object.assign(context.customer, { dailySpendingLimit: '50000.00' });
+    context.manager.query.mockResolvedValue([
+      { today: '40000', month: '40000' },
+    ] as any);
+    await expect(
+      context.service.chargeForOrder(customerId, 10001, 'order-id'),
+    ).rejects.toThrow('Vượt hạn mức chi tiêu ngày');
+    expect(context.wallet.balance).toBe(100000);
+  });
+
   it.each(['CASH', 'BANK'] as const)(
     'accepts partial repayment of 17000 by %s and allows borrowing past 50000 again',
     async (paymentMethod) => {
