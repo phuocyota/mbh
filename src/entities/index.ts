@@ -68,3 +68,4 @@ export * from './stock-lot.entity';
 export * from './kitchen-operation.entity';
 export * from './product-recipe.entity';
 export * from './auto-debit.entity';
+export * from './vending-machine.entity';

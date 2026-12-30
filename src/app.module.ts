@@ -47,6 +47,7 @@ import { AutoDebitModule } from './modules/auto-debit/auto-debit.module';
 import { VietinBankModule } from './modules/vietinbank/vietinbank.module';
 import { KitchenModule } from './modules/kitchen/kitchen.module';
 import { StockTraceModule } from './modules/stock-trace/stock-trace.module';
+import { VendingMachineModule } from './modules/vending-machine/vending-machine.module';
 
 @Module({
   imports: [
@@ -95,6 +96,7 @@ import { StockTraceModule } from './modules/stock-trace/stock-trace.module';
     AutoDebitModule,
     KitchenModule,
     StockTraceModule,
+    VendingMachineModule,
   ],
   controllers: [AppController],
   providers: [
