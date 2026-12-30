@@ -1,4 +1,11 @@
-import { Entity, Column, ManyToOne, OneToMany, JoinColumn } from 'typeorm';
+import {
+  Entity,
+  Column,
+  Index,
+  ManyToOne,
+  OneToMany,
+  JoinColumn,
+} from 'typeorm';
 import { BaseEntity } from '../common/sql/base.entity';
 import { Branch } from './branch.entity';
 import { POSDevice } from './pos-device.entity';
@@ -11,6 +18,7 @@ import {
 } from '../common/constant/constant';
 
 @Entity('orders')
+@Index('UQ_orders_zalo_order_id', ['zaloOrderId'], { unique: true })
 export class Order extends BaseEntity {
   @Column('varchar', { unique: true, name: 'order_code' })
   orderCode: string;
@@ -106,6 +114,14 @@ export class Order extends BaseEntity {
 
   @Column('timestamp', { nullable: true, name: 'cancelled_at' })
   cancelledAt: Date;
+
+  /** Mã đơn phía Zalo Checkout SDK, chỉ có khi đặt COD trong Mini App. */
+  @Column('varchar', { nullable: true, name: 'zalo_order_id' })
+  zaloOrderId: string | null;
+
+  /** Lúc Zalo xác nhận đã nhận tin "đã thu tiền". */
+  @Column('timestamp', { nullable: true, name: 'zalo_reported_at' })
+  zaloReportedAt: Date | null;
 
   // Relations
   @ManyToOne(() => Branch, (branch) => branch.orders)
