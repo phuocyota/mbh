@@ -253,6 +253,11 @@ export class AuthService {
     if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) {
       throw new UnauthorizedException('Invalid credentials');
     }
+    return this.createKitchenSession(user, dto.deviceId);
+  }
+
+  /** Kiểm tra quyền vào bếp rồi cấp phiên; nơi gọi phải tự xác thực người dùng trước. */
+  async createKitchenSession(user: User, deviceId?: string) {
     if (
       ![USER_ROLE.KITCHEN, USER_ROLE.HEAD_CHEF, USER_ROLE.CASHIER].includes(
         user.role as any,
@@ -277,7 +282,7 @@ export class AuthService {
     }
     const { passwordHash, ...userWithoutPassword } = user;
     return {
-      ...(await this.login(userWithoutPassword, dto.deviceId)),
+      ...(await this.login(userWithoutPassword, deviceId)),
       employeeId: employee.id,
     };
   }

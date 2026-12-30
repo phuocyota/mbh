@@ -91,6 +91,56 @@ describe('ZaloAuthService', () => {
     await expect(c.service.login('token', 's1')).rejects.toThrow();
   });
 
+  it.each([
+    ['cashier', 'loginCashier'],
+    ['kitchen', 'loginKitchen'],
+  ] as const)(
+    'links staff through the %s password check',
+    async (portal, fn) => {
+      const c = createContext();
+      const check = jest.fn().mockResolvedValue({ userId: 's1' });
+      Object.assign(c.authService, { [fn]: check });
+      await c.service.link('token', ' a@b.vn ', 'pw', portal);
+      expect(check).toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'a@b.vn', password: 'pw' }),
+      );
+      expect(c.authService.loginStudent).not.toHaveBeenCalled();
+      expect(c.links.upsert).toHaveBeenCalled();
+
+      c.links.upsert.mockClear();
+      check.mockRejectedValue(new UnauthorizedException());
+      await expect(
+        c.service.link('token', 'a@b.vn', 'bad', portal),
+      ).rejects.toThrow();
+      expect(c.links.upsert).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps students and staff in their own portals', async () => {
+    const c = createContext();
+    c.users.s1.role = 'CASHIER';
+    const ids = async (portal?: 'student' | 'cashier' | 'kitchen') =>
+      (await c.service.getAccounts('token', portal)).map((u) => u.userId);
+    expect(await ids()).toEqual(['s2']);
+    expect(await ids('cashier')).toEqual(['s1']);
+    expect(await ids('kitchen')).toEqual([]);
+    await expect(c.service.login('token', 's1')).rejects.toThrow();
+    await expect(c.service.login('token', 's2', 'cashier')).rejects.toThrow();
+  });
+
+  it('rechecks kitchen access on every kitchen sign-in', async () => {
+    const c = createContext();
+    c.users.s1.role = 'KITCHEN';
+    const createKitchenSession = jest
+      .fn()
+      .mockRejectedValue(new UnauthorizedException());
+    Object.assign(c.authService, { createKitchenSession });
+    await expect(c.service.login('token', 's1', 'kitchen')).rejects.toThrow(
+      UnauthorizedException,
+    );
+    expect(c.authService.login).not.toHaveBeenCalled();
+  });
+
   it('never returns the password hash', async () => {
     const accounts = await createContext().service.getAccounts('token');
     expect(JSON.stringify(accounts)).not.toContain('h1');

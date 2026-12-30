@@ -12,9 +12,16 @@ import { COMMON_STATUS, USER_ROLE } from '../../common/constant/constant';
 import { User, ZaloAccountLink } from '../../entities';
 import { UserService } from '../user/user.service';
 import { AuthService } from './auth.service';
+import { ZaloPortal } from './dto/zalo-login.dto';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const DEVICE_ID = 'zalo-mini-app';
+const PORTAL_ROLES: Record<ZaloPortal, string[]> = {
+  student: [USER_ROLE.STUDENT],
+  cashier: [USER_ROLE.CASHIER],
+  // Trang bếp không nhận phiên của thu ngân dù /auth/login/kitchen cho phép.
+  kitchen: [USER_ROLE.KITCHEN, USER_ROLE.HEAD_CHEF],
+};
 
 @Injectable()
 export class ZaloAuthService {
@@ -27,12 +34,24 @@ export class ZaloAuthService {
   ) {}
 
   /** Bắt buộc mật khẩu: phiên đăng nhập bằng thẻ không đủ để mở quyền lâu dài. */
-  async link(accessToken: string, username: string, password: string) {
-    const session = await this.authService.loginStudent({
-      username: username.trim(),
-      password,
-      deviceId: DEVICE_ID,
-    });
+  async link(
+    accessToken: string,
+    username: string,
+    password: string,
+    portal: ZaloPortal = 'student',
+  ) {
+    const name = username.trim();
+    const staff = { email: name, password, deviceId: DEVICE_ID };
+    const session =
+      portal === 'cashier'
+        ? await this.authService.loginCashier(staff)
+        : portal === 'kitchen'
+          ? await this.authService.loginKitchen(staff)
+          : await this.authService.loginStudent({
+              username: name,
+              password,
+              deviceId: DEVICE_ID,
+            });
     const zaloUserId = await this.getZaloUserId(accessToken);
     const user = (await this.userService.findById(session.userId))!;
     await this.links.upsert(
@@ -42,28 +61,35 @@ export class ZaloAuthService {
     return { linked: true };
   }
 
-  async getAccounts(accessToken: string) {
-    const users = await this.findLinkedUsers(accessToken);
+  async getAccounts(accessToken: string, portal: ZaloPortal = 'student') {
+    const users = await this.findLinkedUsers(accessToken, portal);
     return Promise.all(
       users.map(async (user) => {
-        const info = await this.authService.getStudentInfo(user.id);
-        return {
+        const account = {
           userId: user.id,
           fullName: user.fullName,
           avatar: user.avatar || null,
-          className: info.class,
         };
+        if (portal !== 'student') return { ...account, email: user.email };
+        const info = await this.authService.getStudentInfo(user.id);
+        return { ...account, className: info.class };
       }),
     );
   }
 
-  async login(accessToken: string, userId: string) {
-    const users = await this.findLinkedUsers(accessToken);
+  async login(
+    accessToken: string,
+    userId: string,
+    portal: ZaloPortal = 'student',
+  ) {
+    const users = await this.findLinkedUsers(accessToken, portal);
     const user = users.find((item) => item.id === userId);
     if (!user) {
       throw new UnauthorizedException('Tài khoản chưa liên kết với Zalo này');
     }
-    return this.authService.login(user, DEVICE_ID);
+    return portal === 'kitchen'
+      ? this.authService.createKitchenSession(user, DEVICE_ID)
+      : this.authService.login(user, DEVICE_ID);
   }
 
   async unlink(accessToken: string, userId: string) {
@@ -72,7 +98,10 @@ export class ZaloAuthService {
     return { linked: false };
   }
 
-  private async findLinkedUsers(accessToken: string): Promise<User[]> {
+  private async findLinkedUsers(
+    accessToken: string,
+    portal: ZaloPortal,
+  ): Promise<User[]> {
     const zaloUserId = await this.getZaloUserId(accessToken);
     const links = await this.links.find({
       where: { zaloUserId },
@@ -83,7 +112,8 @@ export class ZaloAuthService {
         const user = await this.userService
           .findById(link.userId)
           .catch(() => null);
-        return user?.role === USER_ROLE.STUDENT &&
+        return user &&
+          PORTAL_ROLES[portal].includes(user.role) &&
           user.status === COMMON_STATUS.ACTIVE &&
           link.passwordMark === this.passwordMark(user)
           ? user

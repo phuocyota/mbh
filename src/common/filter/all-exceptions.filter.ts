@@ -173,6 +173,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       'password',
       'hashPassword',
       'token',
+      'accessToken',
       'secret',
       'signature',
       'clientSecret',
