@@ -22,6 +22,7 @@ export class RequestLoggerMiddleware implements NestMiddleware {
       'password',
       'hashPassword',
       'token',
+      'accessToken',
       'secret',
       'signature',
       'clientSecret',
