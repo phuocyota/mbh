@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Customer } from '../../entities/customer.entity';
@@ -9,6 +13,8 @@ import { Branch } from '../../entities/branch.entity';
 import { BaseService } from '../../common/sql/base.service';
 import { ERROR_MESSAGES } from '../../common/constant/error-messages.constant';
 import { COMMON_STATUS } from '../../common/constant/constant';
+import { UserType } from '../../common/enum/user-type.enum';
+import type { JwtPayload } from '../../common/interface/jwt-payload.interface';
 import {
   normalizePagination,
   toPaginationResponse,
@@ -234,6 +240,31 @@ export class CustomerService extends BaseService<Customer> {
     }
 
     return userId;
+  }
+
+  /** ADMIN: mọi khách; học sinh/phụ huynh: chính mình; còn lại: cùng chi nhánh. */
+  async assertAccess(actor: JwtPayload, customerId: string) {
+    if (actor.userType === UserType.ADMIN) return;
+    if (actor.userType === UserType.STUDENT) {
+      const owned = await this.customerRepository.existsBy({
+        id: customerId,
+        userId: actor.userId,
+      });
+      if (!owned) throw new ForbiddenException('Bạn không có quyền');
+      return;
+    }
+    const allowed =
+      !!actor.branchId &&
+      (await this.customerRepository
+        .createQueryBuilder('customer')
+        .leftJoin('users', 'customerUser', 'customerUser.id = customer.user_id')
+        .where('customer.id = :customerId', { customerId })
+        .andWhere(
+          'COALESCE(customer.branch_id, customerUser.branch_id) = :branchId',
+          { branchId: actor.branchId },
+        )
+        .getExists());
+    if (!allowed) throw new ForbiddenException('CROSS_BRANCH_FORBIDDEN');
   }
 
   async findByCardUid(cardUid: string) {

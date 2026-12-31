@@ -18,6 +18,11 @@ export const CASH_COLLECTOR_ROLES = [
   UserType.STAFF,
 ];
 
+/** Mọi vai trò nhân viên, không gồm tài khoản học sinh/phụ huynh. */
+export const STAFF_ROLES = Object.values(UserType).filter(
+  (role) => role !== UserType.STUDENT,
+);
+
 /** Vai trò vận hành đơn; RolesGuard cho HEAD_CHEF kế thừa KITCHEN. */
 export const ORDER_OPERATOR_ROLES = [...CASH_COLLECTOR_ROLES, UserType.KITCHEN];
 

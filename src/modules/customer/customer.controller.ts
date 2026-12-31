@@ -31,13 +31,21 @@ import {
 import { CustomerDto } from './dto/customer.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { StudentCardService } from '../student-card/student-card.service';
-import { UserType } from '../../common/enum/user-type.enum';
+import { Roles } from '../../common/decorator/roles.decorator';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import {
+  CASH_COLLECTOR_ROLES,
+  STAFF_ROLES,
+  UserType,
+} from '../../common/enum/user-type.enum';
 
 const CARD_ROLES = [UserType.ADMIN, UserType.MANAGER, UserType.CASHIER];
 
 @ApiTags('Customers')
 @ApiBearerAuth()
 @Controller('customers')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(...STAFF_ROLES)
 export class CustomerController {
   constructor(
     private customerService: CustomerService,
@@ -45,7 +53,6 @@ export class CustomerController {
   ) {}
 
   @Get()
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all customers' })
   @ApiQuery({ name: 'branchId', required: false })
   @ApiQuery({
@@ -76,7 +83,6 @@ export class CustomerController {
   }
 
   @Get('search')
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({
     summary: 'Tìm khách hàng theo tên / mã / số điện thoại',
   })
@@ -109,12 +115,13 @@ export class CustomerController {
   @ApiParam({ name: 'cardUid', description: 'Card UID (NFC/RFID)' })
   @ApiResponse({ status: 200, description: 'Customer + wallet info' })
   @ApiResponse({ status: 404, description: 'Card hoặc customer không tồn tại' })
-  async findByCardUid(@Param('cardUid') cardUid: string) {
-    return this.customerService.findByCardUid(cardUid);
+  async findByCardUid(@Req() req: any, @Param('cardUid') cardUid: string) {
+    const result = await this.customerService.findByCardUid(cardUid);
+    await this.customerService.assertAccess(req.user, result.customer.id);
+    return result;
   }
 
   @Post('generate-code')
-  @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Sinh mã khách hàng mới',
@@ -133,6 +140,7 @@ export class CustomerController {
   }
 
   @Get(':id')
+  @Roles(...STAFF_ROLES, UserType.STUDENT)
   @ApiOperation({ summary: 'Get customer by ID' })
   @ApiParam({ name: 'id', description: 'Customer ID' })
   @ApiResponse({
@@ -141,12 +149,12 @@ export class CustomerController {
     type: CustomerDto,
   })
   @ApiResponse({ status: 404, description: 'Customer not found' })
-  async findOne(@Param('id') id: string) {
+  async findOne(@Req() req: any, @Param('id') id: string) {
+    await this.customerService.assertAccess(req.user, id);
     return this.customerService.findOne(id);
   }
 
   @Post()
-  @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create new customer' })
   @ApiResponse({
@@ -186,6 +194,7 @@ export class CustomerController {
   }
 
   @Put(':id')
+  @Roles(...CASH_COLLECTOR_ROLES, UserType.STUDENT)
   @ApiOperation({ summary: 'Update customer' })
   @ApiParam({ name: 'id', description: 'Customer ID' })
   @ApiResponse({
@@ -195,21 +204,28 @@ export class CustomerController {
   })
   @ApiResponse({ status: 404, description: 'Customer not found' })
   async update(
+    @Req() req: any,
     @Param('id') id: string,
     @Body() createCustomerDto: CreateCustomerDto,
   ) {
-    return this.customerService.update(id, createCustomerDto, {
-      userId: 'system',
-    } as any);
+    await this.customerService.assertAccess(req.user, id);
+    // App phụ huynh gửi cả hồ sơ nhưng chỉ được đổi hạn mức ứng trước.
+    const data =
+      req.user.userType === UserType.STUDENT
+        ? { debtLimit: createCustomerDto.debtLimit }
+        : createCustomerDto;
+    return this.customerService.update(id, data, req.user);
   }
 
   @Delete(':id')
+  @Roles(UserType.ADMIN, UserType.MANAGER)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete customer' })
   @ApiParam({ name: 'id', description: 'Customer ID' })
   @ApiResponse({ status: 204, description: 'Customer deleted' })
   @ApiResponse({ status: 404, description: 'Customer not found' })
-  async delete(@Param('id') id: string): Promise<void> {
-    await this.customerService.delete(id, { userId: 'system' } as any);
+  async delete(@Req() req: any, @Param('id') id: string): Promise<void> {
+    await this.customerService.assertAccess(req.user, id);
+    await this.customerService.delete(id, req.user);
   }
 }
