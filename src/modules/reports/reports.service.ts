@@ -1,6 +1,11 @@
 import { resolveEndOfDayRange } from './end-of-day-range';
 import { stockProductCondition } from '../stock/stock-scope';
 import {
+  CASHIER_ORDERS_SQL,
+  CashierOrderRow,
+  groupCashierOrders,
+} from './cashier-orders-report';
+import {
   DIRECT_SALES_SQL,
   DirectSaleRow,
   mergeProductSales,
@@ -616,6 +621,22 @@ export class ReportsService {
         profit: profit.reduce((sum, row) => sum + row.profit, 0),
       },
     };
+  }
+
+  async cashierOrders(
+    query: { from?: string; to?: string; branchId?: string },
+    user?: ReportUser,
+  ) {
+    const isAdmin = user?.userType === USER_ROLE.ADMIN;
+    if (!isAdmin && !user?.branchId)
+      throw new ForbiddenException('Tài khoản chưa có chi nhánh');
+    const { from, to } = resolveEndOfDayRange(query);
+    const branchId = (isAdmin ? query.branchId : user?.branchId) || null;
+    const rows: CashierOrderRow[] = await this.productRepository.query(
+      CASHIER_ORDERS_SQL,
+      [from.toISOString(), to.toISOString(), branchId],
+    );
+    return { from, to, branchId, cashiers: groupCashierOrders(rows) };
   }
 
   async topProducts(

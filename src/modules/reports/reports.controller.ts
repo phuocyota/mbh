@@ -18,6 +18,9 @@ import {
   TopProductsQueryDto,
 } from './dto/report-query.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { Roles } from '../../common/decorator/roles.decorator';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import { UserType } from '../../common/enum/user-type.enum';
 
 @ApiTags('Reports')
 @ApiBearerAuth()
@@ -119,6 +122,16 @@ export class ReportsController {
     @Req() req: any,
   ) {
     return this.reportsService.employeeReport(query, req.user);
+  }
+
+  @Get('cashier-orders')
+  @UseGuards(RolesGuard)
+  @Roles(UserType.ADMIN, UserType.MANAGER, UserType.SUPERVISOR)
+  @ApiOperation({
+    summary: 'Các thu ngân đã phục vụ và những đơn mỗi người thao tác',
+  })
+  async cashierOrders(@Query() query: DateRangeQueryDto, @Req() req: any) {
+    return this.reportsService.cashierOrders(query, req.user);
   }
 
   @Get('top-products')
