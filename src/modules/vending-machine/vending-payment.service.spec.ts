@@ -16,19 +16,18 @@ describe('VendingPaymentService', () => {
   const dto = { cardId: '001', amount: 10000, requestId: 'r1' };
 
   const setup = (found: any, previous: any = null) => {
-    const customers = { findUserIdByActiveCard: jest.fn() };
     const service = new VendingPaymentService(
       {
         findOne: jest.fn().mockResolvedValue(found),
         manager: { findOneBy: jest.fn().mockResolvedValue(previous) },
       } as any,
-      customers as any,
+      {} as any,
       {} as any,
       {} as any,
       {} as any,
       {} as any,
     );
-    return { service, customers };
+    return { service };
   };
 
   it('accepts the right secret', async () => {
@@ -56,9 +55,8 @@ describe('VendingPaymentService', () => {
   });
 
   it.each([true, false])('replays the old result %s', async (paid) => {
-    const { service, customers } = setup(machine, { ...dto, paid });
+    const { service } = setup(machine, { ...dto, paid });
     await expect(service.pay(machine as any, dto)).resolves.toBe(paid);
-    expect(customers.findUserIdByActiveCard).not.toHaveBeenCalled();
   });
 
   it('rejects a requestId reused with another amount', async () => {

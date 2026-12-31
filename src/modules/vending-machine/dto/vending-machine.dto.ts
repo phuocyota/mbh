@@ -1,4 +1,9 @@
-import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  OmitType,
+  PartialType,
+} from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMinSize,
@@ -10,6 +15,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   Min,
   ValidateNested,
@@ -56,10 +62,21 @@ export class CreateVendingMachineDto {
   @IsOptional()
   @IsIn(VENDING_MACHINE_STATUSES)
   status?: VendingMachineStatus;
+
+  @ApiPropertyOptional({
+    description: 'Khóa máy, không xem lại được. Bỏ trống thì cấp sau',
+  })
+  @IsOptional()
+  @Matches(/^[\x21-\x7e]{16,128}$/, {
+    message:
+      'Khóa máy phải có 16 đến 128 ký tự, không dấu và không khoảng trắng',
+  })
+  secret?: string;
 }
 
+/** Đổi khóa dùng API cấp khóa riêng, không đi chung với sửa thông tin máy. */
 export class UpdateVendingMachineDto extends PartialType(
-  CreateVendingMachineDto,
+  OmitType(CreateVendingMachineDto, ['secret'] as const),
 ) {}
 
 export class VendingSlotDto {

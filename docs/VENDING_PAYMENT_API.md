@@ -7,13 +7,13 @@
 |---|---|
 | A. Thanh toán bằng thẻ | Ứng dụng trên máy bán hàng |
 | B. Khai báo khóa máy | Trang admin |
-| C. Đăng ký thẻ học sinh | Trang admin |
+| C. Đăng ký thẻ | Trang admin |
 
 ## Luồng chung
 
-1. Admin tạo máy và bấm cấp khóa (phần B).
+1. Admin thêm máy và khai báo khóa máy (phần B).
 2. Kỹ thuật viên nhập **mã máy** và **khóa máy** vào ứng dụng trên máy, một lần khi lắp đặt.
-3. Admin liên kết thẻ với tài khoản học sinh (phần C). Thẻ chưa liên kết thì không thanh toán được.
+3. Admin liên kết thẻ với khách hàng (phần C). Thẻ chưa liên kết thì không thanh toán được.
 4. Học sinh chọn hàng rồi quẹt thẻ. Máy gửi mã thẻ và số tiền (phần A).
 5. Server trả `paid: true` thì máy nhả hàng, `paid: false` thì không.
 
@@ -57,7 +57,7 @@ Không cần đăng nhập, không dùng `Authorization`.
 
 > **Chỉ nhả hàng khi `data.paid === true`.** `success: true` và HTTP 200 chỉ có nghĩa là server đã xử lý xong, không có nghĩa là đã trừ tiền.
 
-`paid: false` gồm các trường hợp: thẻ chưa liên kết, bị khóa hoặc hết hạn; không đủ số dư; ví bị khóa; vượt hạn mức phụ huynh đặt; học sinh khác chi nhánh với máy. API không trả lý do, nên màn hình chỉ cần báo "Thanh toán không thành công".
+`paid: false` gồm các trường hợp: thẻ chưa liên kết, bị khóa hoặc hết hạn; không đủ số dư; ví bị khóa; vượt hạn mức phụ huynh đặt; khách hàng ngừng hoạt động hoặc khác chi nhánh với máy. API không trả lý do, nên màn hình chỉ cần báo "Thanh toán không thành công".
 
 ### Quy tắc `requestId`
 
@@ -132,12 +132,23 @@ Mọi API cần `Authorization: Bearer <token>` của `ADMIN` hoặc `MANAGER`. 
 ### 1. Tạo máy: `POST /vending-machines`
 
 ```json
-{ "code": "VM001", "name": "Máy sảnh A", "branchId": "<uuid>", "location": "Sảnh A" }
+{
+  "code": "VM001",
+  "name": "Máy sảnh A",
+  "branchId": "<uuid>",
+  "location": "Sảnh A",
+  "secret": "<khóa máy>"
+}
 ```
+
+- `secret`: 16 đến 128 ký tự, không dấu và không khoảng trắng. Nên tạo ngẫu nhiên thay vì tự đặt.
+- API **không trả lại khóa**, nên màn hình phải cho sao chép trước khi lưu.
+- Bỏ trống `secret` thì máy chưa thanh toán được cho đến khi cấp khóa ở bước 2.
+- `PATCH /vending-machines/:id` không đổi được khóa.
 
 `data.id` trong kết quả dùng cho bước 2. Máy phải thuộc đúng chi nhánh của học sinh thì học sinh mới quẹt thẻ được. Danh sách, sửa và xóa máy: xem `VENDING_MACHINE_ADMIN_API.md`.
 
-### 2. Cấp hoặc đổi khóa: `POST /vending-machines/:id/secret`
+### 2. Đổi khóa, hoặc cấp khóa cho máy chưa có: `POST /vending-machines/:id/secret`
 
 Không có body. Kết quả (HTTP 201):
 
@@ -145,7 +156,7 @@ Không có body. Kết quả (HTTP 201):
 { "success": true, "message": "Thành công", "data": { "code": "VM001", "secret": "<64 ký tự>" } }
 ```
 
-- Khóa do server tạo, admin không tự nhập.
+- Khóa ở API này do server tạo.
 - Khóa **chỉ trả về một lần**. Server chỉ lưu bản băm nên không xem lại được, quên thì phải cấp khóa mới.
 - Cấp khóa mới thì khóa cũ **hết hiệu lực ngay**, máy không bán được cho đến khi nhập khóa mới.
 
@@ -157,7 +168,9 @@ Không có body. Kết quả (HTTP 201):
 
 ### 3. Giao diện đề xuất
 
-Trong trang chi tiết máy, thêm mục **Tích hợp máy bán hàng**:
+**Form Thêm máy:** thêm ô **Khóa máy**, có nút tạo ngẫu nhiên và nút sao chép.
+
+**Trang chi tiết máy** (đổi khóa, làm sau cũng được):
 
 - Hiện mã máy và nút **Cấp khóa mới**.
 - Trước khi gọi API, hỏi xác nhận: "Khóa cũ sẽ hết hiệu lực ngay và máy ngừng bán cho đến khi nhập khóa mới. Tiếp tục?"
@@ -170,11 +183,26 @@ API hiện chưa cho biết máy đã được cấp khóa hay chưa.
 
 Cấp khóa mới, hoặc tạm dừng máy bằng `PATCH /vending-machines/:id` với `{ "status": "INACTIVE" }`. Mở lại bằng `{ "status": "ACTIVE" }`.
 
-## C. Trang admin: đăng ký thẻ học sinh
+## C. Trang admin: đăng ký thẻ
 
-Liên kết thẻ với tài khoản học sinh để quẹt là trừ đúng ví. Thẻ đã liên kết cũng dùng được để đăng nhập ở `POST /auth/login/student`.
+Khách hàng, thẻ và ví dùng chung với căn tin. Liên kết thẻ với khách hàng để quẹt là trừ đúng ví; khách **không cần** tài khoản đăng nhập để mua tại máy. Nếu khách có tài khoản học sinh thì thẻ cũng đăng nhập được ở `POST /auth/login/student`.
 
-Mọi API cần `Authorization: Bearer <token>` của `ADMIN` hoặc `MANAGER`. `MANAGER` chỉ thao tác được với học sinh thuộc chi nhánh của mình.
+### Gắn thẻ ngay khi thêm khách hàng: `POST /customers`
+
+Gửi thêm trường `cardId` (không bắt buộc, tối đa 64 ký tự) cùng các trường hiện có:
+
+```json
+{ "customerCode": "KH000123", "fullName": "Nguyễn Văn A", "cardId": "0012345678" }
+```
+
+- Vai trò được gửi `cardId`: `ADMIN`, `MANAGER`, `CASHIER`. Vai trò khác nhận 403.
+- Thẻ đã thuộc người khác: trả 409 `Thẻ đã được liên kết với khách hàng khác` và **không tạo khách hàng**. Lưu ý mã khách hàng trùng cũng trả 409, với `message` khác.
+- `PUT /customers/:id` không nhận `cardId`. Khách đã có thì dùng các API bên dưới.
+- Khách mới có số dư 0, cần nạp tiền trước khi quẹt.
+
+### Quản lý thẻ của khách đã có
+
+Các API `/student-cards` cần `Authorization: Bearer <token>` của `ADMIN` hoặc `MANAGER`. `MANAGER` chỉ thao tác được với khách hàng thuộc chi nhánh của mình.
 
 | API | Mô tả |
 |---|---|
@@ -187,7 +215,7 @@ Mọi API cần `Authorization: Bearer <token>` của `ADMIN` hoặc `MANAGER`. 
 
 | Query | Mô tả |
 |---|---|
-| `keyword` | Một phần tên, mã học sinh hoặc số điện thoại; hoặc **đúng** mã thẻ để tra thẻ đang thuộc về ai |
+| `keyword` | Một phần tên, mã khách hàng, mã học sinh hoặc số điện thoại; hoặc **đúng** mã thẻ để tra thẻ đang thuộc về ai |
 | `branchId` | Lọc chi nhánh, dành cho `ADMIN` |
 | `page`, `size` | Mặc định 1 và 10 |
 
@@ -199,6 +227,7 @@ Mọi API cần `Authorization: Bearer <token>` của `ADMIN` hoặc `MANAGER`. 
     "data": [
       {
         "customerId": "<uuid>",
+        "customerCode": "KH000123",
         "fullName": "Nguyễn Văn A",
         "studentCode": "HS0001",
         "phone": null,
@@ -221,7 +250,7 @@ Mọi API cần `Authorization: Bearer <token>` của `ADMIN` hoặc `MANAGER`. 
 }
 ```
 
-Chỉ trả học sinh **đã có tài khoản**. Tìm phân biệt dấu tiếng Việt, không phân biệt hoa thường.
+Tìm phân biệt dấu tiếng Việt, không phân biệt hoa thường.
 
 ### 2. Liên kết thẻ: `POST /student-cards`
 
@@ -259,7 +288,7 @@ Xóa liên kết để gắn thẻ cho học sinh khác. Lịch sử giao dịch
 
 | HTTP | Khi nào |
 |---|---|
-| 400 | Dữ liệu sai, hoặc học sinh chưa có tài khoản đăng nhập |
+| 400 | Dữ liệu sai, hoặc khách hàng là tài khoản nhân viên |
 | 401 | Chưa đăng nhập hoặc token hết hạn |
 | 403 | Không đủ quyền hoặc học sinh thuộc chi nhánh khác |
 | 404 | Không tìm thấy học sinh hoặc thẻ |

@@ -13,6 +13,7 @@ import {
   Req,
   UseGuards,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -23,15 +24,25 @@ import {
   ApiQuery,
 } from '@nestjs/swagger';
 import { CustomerService } from './customer.service';
-import { CreateCustomerDto } from './dto/create-customer.dto';
+import {
+  CreateCustomerDto,
+  CreateCustomerWithCardDto,
+} from './dto/create-customer.dto';
 import { CustomerDto } from './dto/customer.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { StudentCardService } from '../student-card/student-card.service';
+import { UserType } from '../../common/enum/user-type.enum';
+
+const CARD_ROLES = [UserType.ADMIN, UserType.MANAGER, UserType.CASHIER];
 
 @ApiTags('Customers')
 @ApiBearerAuth()
 @Controller('customers')
 export class CustomerController {
-  constructor(private customerService: CustomerService) {}
+  constructor(
+    private customerService: CustomerService,
+    private studentCardService: StudentCardService,
+  ) {}
 
   @Get()
   @UseGuards(JwtAuthGuard)
@@ -143,16 +154,26 @@ export class CustomerController {
     description: 'Customer created',
     type: CustomerDto,
   })
-  async create(@Body() createCustomerDto: CreateCustomerDto, @Req() req: any) {
+  async create(
+    @Body() { cardId, ...createCustomerDto }: CreateCustomerWithCardDto,
+    @Req() req: any,
+  ) {
     if (!req.user?.branchId) {
       throw new BadRequestException(
         'Vui lòng chọn chi nhánh trước khi tạo khách hàng.',
       );
     }
+    if (cardId && !CARD_ROLES.includes(req.user.userType)) {
+      throw new ForbiddenException('Không có quyền gắn thẻ');
+    }
+    const data = { ...createCustomerDto, branchId: req.user.branchId };
     try {
-      return await this.customerService.create(
-        { ...createCustomerDto, branchId: req.user.branchId },
+      if (!cardId) return await this.customerService.create(data, req.user);
+      // Thẻ không gắn được thì không để lại khách hàng dở dang.
+      return await this.studentCardService.createCustomerWithCard(
         req.user,
+        cardId,
+        (manager) => this.customerService.create(data, req.user, manager),
       );
     } catch (error) {
       if (error?.driverError?.code === '23505' || error?.code === '23505') {

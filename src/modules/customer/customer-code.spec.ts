@@ -21,7 +21,7 @@ describe('Customer code allocation', () => {
   it('assigns new customers to the authenticated branch and records the creator', async () => {
     const service = { create: jest.fn().mockResolvedValue({ id: 'customer' }) };
     const actor = { userId: 'actor', branchId: 'branch-a' };
-    await new CustomerController(service as any).create(
+    await new CustomerController(service as any, {} as any).create(
       {
         customerCode: 'KH000001',
         fullName: 'Nguyễn Trường An',
@@ -42,7 +42,7 @@ describe('Customer code allocation', () => {
   it('does not create an unscoped customer when the actor has no branch', async () => {
     const service = { create: jest.fn() };
     await expect(
-      new CustomerController(service as any).create(
+      new CustomerController(service as any, {} as any).create(
         {
           customerCode: 'KH000001',
           fullName: 'Khách hàng',
@@ -84,7 +84,7 @@ describe('Customer code allocation', () => {
       generateCode: jest.fn().mockResolvedValue('KH000001'),
       create: jest.fn(),
     };
-    const result = await new CustomerController(service as any).generateCode();
+    const result = await new CustomerController(service as any, {} as any).generateCode();
     expect(result).toEqual({ customerCode: 'KH000001' });
     expect(service.create).not.toHaveBeenCalled();
   });
@@ -94,7 +94,7 @@ describe('Customer code allocation', () => {
       create: jest.fn().mockRejectedValue({ driverError: { code: '23505' } }),
     };
     await expect(
-      new CustomerController(service as any).create(
+      new CustomerController(service as any, {} as any).create(
         {
           customerCode: 'KH000001',
           fullName: 'Khách hàng',

@@ -3,7 +3,6 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
-  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -21,6 +20,7 @@ import { runInTransaction } from '../../common/database/transaction.utils';
 import {
   Customer,
   Order,
+  StudentCard,
   VendingMachine,
   VendingPayment,
   Wallet,
@@ -36,7 +36,7 @@ import { VendingPaymentDto } from './dto/vending-payment.dto';
 export const hashSecret = (secret: string) =>
   createHash('sha256').update(secret).digest('hex');
 
-type Payer = { customerId: string; userId: string } | { reason: string };
+type Payer = { customerId: string; userId?: string } | { reason: string };
 
 @Injectable()
 export class VendingPaymentService {
@@ -125,39 +125,45 @@ export class VendingPaymentService {
     return previous;
   }
 
+  /** Khách không cần tài khoản đăng nhập; nếu có thì tài khoản phải hoạt động. */
   private async findPayer(cardId: string, branchId: string): Promise<Payer> {
-    let userId: string;
-    try {
-      userId = await this.customerService.findUserIdByActiveCard(cardId);
-    } catch (error) {
-      if (error instanceof NotFoundException) return { reason: error.message };
-      throw error;
-    }
-    const [user, customer] = await Promise.all([
-      this.userService.findById(userId),
-      this.customerService.findByUserId(userId),
-    ]);
-    if (
-      !customer ||
-      user?.role !== USER_ROLE.STUDENT ||
-      user.status !== COMMON_STATUS.ACTIVE
-    )
-      return { reason: 'Tài khoản học sinh không hoạt động' };
+    const card = await this.machines.manager.findOne(StudentCard, {
+      where: [{ cardUid: cardId }, { cardNumber: cardId }],
+      relations: { studentProfile: { customer: true } },
+    });
+    if (!card) return { reason: 'Thẻ chưa liên kết' };
+    if (card.status !== COMMON_STATUS.ACTIVE)
+      return { reason: 'Thẻ đang bị khóa' };
+    if (card.expiredAt && card.expiredAt < new Date())
+      return { reason: 'Thẻ đã hết hạn' };
 
-    const studentBranchId =
-      user.branchId ||
+    const { customer } = card.studentProfile;
+    const { userId } = customer;
+    const user = userId ? await this.userService.findById(userId) : null;
+    if (
+      customer.status !== COMMON_STATUS.ACTIVE ||
+      (userId &&
+        (user?.role !== USER_ROLE.STUDENT ||
+          user.status !== COMMON_STATUS.ACTIVE))
+    )
+      return { reason: 'Khách hàng không hoạt động' };
+
+    const customerBranchId =
+      user?.branchId ||
       customer.branchId ||
-      (await this.customerService.getStudentInfoByUserId(userId)).branchId;
-    if (studentBranchId !== branchId)
-      return { reason: 'Học sinh không thuộc chi nhánh của máy' };
-    return { customerId: customer.id, userId };
+      (userId
+        ? (await this.customerService.getStudentInfoByUserId(userId)).branchId
+        : null);
+    if (customerBranchId !== branchId)
+      return { reason: 'Khách hàng không thuộc chi nhánh của máy' };
+    return { customerId: customer.id, userId: userId ?? undefined };
   }
 
   private async charge(
     manager: EntityManager,
     machine: VendingMachine,
     { amount }: VendingPaymentDto,
-    { customerId, userId }: { customerId: string; userId: string },
+    { customerId, userId }: { customerId: string; userId?: string },
   ): Promise<{ orderId: string } | { reason: string }> {
     // Cùng thứ tự khóa với OrderService.createOrder để không deadlock.
     const orderNumber =

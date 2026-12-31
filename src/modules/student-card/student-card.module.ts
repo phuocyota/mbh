@@ -8,5 +8,6 @@ import { StudentCardService } from './student-card.service';
   imports: [TypeOrmModule.forFeature([StudentCard])],
   controllers: [StudentCardController],
   providers: [StudentCardService],
+  exports: [StudentCardService],
 })
 export class StudentCardModule {}

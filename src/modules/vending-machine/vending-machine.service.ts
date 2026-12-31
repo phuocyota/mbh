@@ -81,6 +81,7 @@ export class VendingMachineService {
       this.machines.create({
         ...dto,
         status: dto.status ?? 'ACTIVE',
+        secretHash: dto.secret ? hashSecret(dto.secret) : null,
         createdBy: actor.userId,
         updatedBy: actor.userId,
       }),

@@ -18,7 +18,7 @@ const Trim = () =>
 export class StudentCardQueryDto {
   @ApiProperty({
     required: false,
-    description: 'Tên, mã học sinh, số điện thoại, hoặc đúng mã thẻ',
+    description: 'Tên, mã khách, mã học sinh, số điện thoại, hoặc đúng mã thẻ',
   })
   @IsOptional()
   @Trim()
@@ -40,7 +40,7 @@ export class StudentCardQueryDto {
 }
 
 export class LinkStudentCardDto {
-  @ApiProperty({ description: 'customerId của học sinh' })
+  @ApiProperty({ description: 'ID khách hàng' })
   @IsUUID()
   customerId: string;
 

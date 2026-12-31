@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsNotEmpty,
   IsString,
@@ -8,6 +8,7 @@ import {
   IsNumber,
   Min,
   Max,
+  MaxLength,
 } from 'class-validator';
 import {
   ACTIVE_INACTIVE_STATUS_VALUES,
@@ -73,4 +74,20 @@ export class CreateCustomerDto {
   @Min(0)
   @Max(50000)
   debtLimit?: number;
+}
+
+/** Chỉ dùng khi thêm mới; đổi thẻ sau đó qua /student-cards. */
+export class CreateCustomerWithCardDto extends CreateCustomerDto {
+  @ApiProperty({
+    description: 'Mã đầu đọc trả về khi quẹt thẻ, bỏ trống nếu chưa có thẻ',
+    example: '0012345678',
+    required: false,
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @MaxLength(64)
+  cardId?: string;
 }
