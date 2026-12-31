@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { Repository, Between } from 'typeorm';
+import { Between, IsNull, Not, Or, Repository } from 'typeorm';
 import { Customer } from '../../entities/customer.entity';
 import { Wallet } from '../../entities/wallet.entity';
 import { WalletTransaction } from '../../entities/wallet-transaction.entity';
@@ -27,6 +27,7 @@ import {
 } from './dto/parent-home-response.dto';
 import {
   ORDER_STATUS,
+  VENDING_ORDER_TYPE,
   WALLET_TRANSACTION_TYPE,
 } from '../../common/constant/constant';
 import { getSpending } from '../wallet/spending-limit';
@@ -207,6 +208,8 @@ export class ParentService {
       where: {
         customerId,
         createdAt: Between(today, tomorrow),
+        // Đơn máy bán hàng không có món, chỉ hiện trong lịch sử.
+        orderType: Or(IsNull(), Not(VENDING_ORDER_TYPE)),
       },
       order: { createdAt: 'DESC' },
       relations: ['items', 'items.product'],
@@ -292,6 +295,7 @@ export class ParentService {
     );
 
     if (!items.length) {
+      if (order.orderType === VENDING_ORDER_TYPE) return order.note;
       return order.orderCode || 'Don hang';
     }
 

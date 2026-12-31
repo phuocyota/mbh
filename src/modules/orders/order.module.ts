@@ -29,6 +29,6 @@ import { AutoDebitPaymentService } from './auto-debit-payment.service';
   ],
   providers: [OrderService, OrderNumberService, AutoDebitPaymentService],
   controllers: [OrderController, AutoDebitPaymentController],
-  exports: [OrderService, AutoDebitPaymentService],
+  exports: [OrderService, OrderNumberService, AutoDebitPaymentService],
 })
 export class OrderModule {}

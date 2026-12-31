@@ -74,6 +74,15 @@ export class VendingMachineController {
     return this.service.saveShelves(user, id, dto.shelves);
   }
 
+  @Post(':id/secret')
+  @ApiOperation({ summary: 'Cấp khóa mới cho máy, khóa cũ hết hiệu lực ngay' })
+  issueSecret(
+    @User() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.issueSecret(user, id);
+  }
+
   @Delete(':id')
   @ApiOperation({ summary: 'Xóa máy không còn hàng' })
   remove(@User() user: JwtPayload, @Param('id', ParseUUIDPipe) id: string) {

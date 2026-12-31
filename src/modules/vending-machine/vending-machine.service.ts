@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { randomBytes } from 'crypto';
 import { EntityManager, In, Repository } from 'typeorm';
 import { runInTransaction } from '../../common/database/transaction.utils';
 import {
@@ -22,6 +23,7 @@ import {
   VendingShelfDto,
 } from './dto/vending-machine.dto';
 import { groupShelves, layoutError, planLayout } from './vending-machine.rules';
+import { hashSecret } from './vending-payment.service';
 
 @Injectable()
 export class VendingMachineService {
@@ -147,6 +149,23 @@ export class VendingMachineService {
       );
     });
     return this.findOne(actor, id);
+  }
+
+  /** Khóa chỉ trả về một lần, DB chỉ giữ bản băm. */
+  async issueSecret(actor: JwtPayload, id: string) {
+    const secret = randomBytes(32).toString('hex');
+    const code = await runInTransaction(
+      this.machines.manager,
+      async (manager) => {
+        const machine = await this.lockMachine(manager, actor, id);
+        await manager.update(VendingMachine, id, {
+          secretHash: hashSecret(secret),
+          updatedBy: actor.userId,
+        });
+        return machine.code;
+      },
+    );
+    return { code, secret };
   }
 
   /** Khóa dòng máy để hai người lưu cùng lúc không ghi chồng nửa chừng. */

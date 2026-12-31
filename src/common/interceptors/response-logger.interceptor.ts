@@ -19,7 +19,10 @@ export class ResponseLoggerInterceptor implements NestInterceptor {
         console.log('⬅️ RESPONSE OUT', {
           statusCode: res.statusCode,
           duration: `${duration}ms`,
-          response: data,
+          // Khóa máy bán hàng chỉ trả về một lần, không được nằm trong log.
+          response: data?.data?.secret
+            ? { ...data, data: { ...data.data, secret: '***HIDDEN***' } }
+            : data,
         });
       }),
     );

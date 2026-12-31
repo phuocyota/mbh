@@ -31,6 +31,14 @@ export class VendingMachine extends LedgerBaseEntity {
   @Column('varchar', { nullable: true }) model: string | null;
   @Column('varchar', { length: 16, default: 'ACTIVE' })
   status: VendingMachineStatus;
+  /** SHA-256 của khóa máy; null = chưa cấp khóa nên chưa gọi được API trừ tiền. */
+  @Column('varchar', {
+    name: 'secret_hash',
+    length: 64,
+    nullable: true,
+    select: false,
+  })
+  secretHash?: string | null;
 
   @ManyToOne(() => Branch)
   @JoinColumn({
@@ -73,4 +81,21 @@ export class VendingSlot extends LedgerBaseEntity {
     foreignKeyConstraintName: 'FK_vending_slots_product',
   })
   product: Product | null;
+}
+
+/**
+ * Một lần quẹt thẻ tại máy. Không có khóa ngoại tới máy để xóa máy vẫn giữ
+ * được lịch sử trừ tiền.
+ */
+@Entity('vending_payments')
+@Unique('UQ_vending_payments_machine_request', ['machineId', 'requestId'])
+export class VendingPayment extends LedgerBaseEntity {
+  @Column('uuid', { name: 'machine_id' }) machineId: string;
+  @Column('varchar', { name: 'request_id', length: 64 }) requestId: string;
+  @Column('varchar', { name: 'card_id', length: 64 }) cardId: string;
+  @Column('int') amount: number;
+  @Column('boolean', { default: false }) paid: boolean;
+  /** Lý do không trừ tiền, chỉ để tra cứu, không trả cho máy. */
+  @Column('varchar', { nullable: true }) reason: string | null;
+  @Column('uuid', { name: 'order_id', nullable: true }) orderId: string | null;
 }

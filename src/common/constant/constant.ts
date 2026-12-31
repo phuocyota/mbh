@@ -140,6 +140,8 @@ export const ORDER_TYPE = {
   PRE_ORDER: 'PRE_ORDER',
 } as const;
 export const ORDER_TYPE_VALUES = Object.values(ORDER_TYPE);
+/** Đơn do máy bán hàng tạo; để ngoài ORDER_TYPE vì client không được tự chọn. */
+export const VENDING_ORDER_TYPE = 'VENDING';
 
 export const ORDER_ITEM_STATUS = {
   NORMAL: 'NORMAL',

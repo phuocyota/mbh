@@ -59,6 +59,7 @@ import {
   ORDER_PAYMENT_STATUS,
   ORDER_STATUS,
   USER_ROLE,
+  VENDING_ORDER_TYPE,
 } from '../../common/constant/constant';
 import { SocketService } from '../socket/socket.service';
 import {
@@ -1150,8 +1151,8 @@ export class KitchenService {
     const activation =
       this.config.get('KITCHEN_ACTIVATED_AT') || this.activatedAt;
     const rows = await this.dataSource.query(
-      `SELECT o.id FROM orders o LEFT JOIN kitchen_order_tickets kt ON kt.order_id=o.id WHERE o.payment_status=$1 AND kt.id IS NULL AND o.created_at >= $2`,
-      [ORDER_PAYMENT_STATUS.PAID, activation],
+      `SELECT o.id FROM orders o LEFT JOIN kitchen_order_tickets kt ON kt.order_id=o.id WHERE o.payment_status=$1 AND kt.id IS NULL AND o.created_at >= $2 AND o.order_type IS DISTINCT FROM $3`,
+      [ORDER_PAYMENT_STATUS.PAID, activation, VENDING_ORDER_TYPE],
     );
     let created = 0;
     for (const row of rows)
