@@ -49,6 +49,7 @@ export class VendingMachineController {
   }
 
   @Post()
+  @Roles(UserType.ADMIN)
   @ApiOperation({ summary: 'Thêm máy bán hàng' })
   create(@User() user: JwtPayload, @Body() dto: CreateVendingMachineDto) {
     return this.service.create(user, dto);
@@ -84,6 +85,7 @@ export class VendingMachineController {
   }
 
   @Delete(':id')
+  @Roles(UserType.ADMIN)
   @ApiOperation({ summary: 'Xóa máy không còn hàng' })
   remove(@User() user: JwtPayload, @Param('id', ParseUUIDPipe) id: string) {
     return this.service.remove(user, id);

@@ -127,7 +127,7 @@ async function pay({ cardId, amount, requestId }) {
 
 ## B. Trang admin: khai báo khóa máy
 
-Mọi API cần `Authorization: Bearer <token>` của `ADMIN` hoặc `MANAGER`. `MANAGER` chỉ thao tác được với máy thuộc chi nhánh của mình.
+Mọi API cần `Authorization: Bearer <token>` của `ADMIN` hoặc `MANAGER`. Riêng tạo máy chỉ dành cho `ADMIN`. `MANAGER` chỉ thao tác được với máy thuộc chi nhánh của mình.
 
 ### 1. Tạo máy: `POST /vending-machines`
 
