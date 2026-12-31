@@ -160,7 +160,8 @@ export class CustomerService extends BaseService<Customer> {
       className = classEntity?.name || null;
       schoolName = classEntity?.school?.name || null;
 
-      if (schoolName) {
+      // Học sinh cũ chưa gán chi nhánh thì tìm theo tên trường.
+      if (schoolName && !customer.branchId) {
         const branch = await this.branchRepository
           .createQueryBuilder('branch')
           .where('LOWER(branch.name) = LOWER(:schoolName)', { schoolName })
@@ -169,6 +170,14 @@ export class CustomerService extends BaseService<Customer> {
         branchId = branch?.id || null;
         branchName = branch?.name || null;
       }
+    }
+
+    if (customer.branchId) {
+      const branch = await this.branchRepository.findOneBy({
+        id: customer.branchId,
+      });
+      branchId = branch?.id || null;
+      branchName = branch?.name || null;
     }
 
     return {
