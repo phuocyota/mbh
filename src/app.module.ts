@@ -40,6 +40,7 @@ import { InventoryItemModule } from './modules/inventory-item/inventory-item.mod
 import { StockTakeModule } from './modules/stock-take/stock-take.module';
 import { StockTransferModule } from './modules/stock-transfer/stock-transfer.module';
 import { MomoModule } from './modules/momo/momo.module';
+import { ZaloCheckoutModule } from './modules/zalo-checkout/zalo-checkout.module';
 import { MealItemModule } from './modules/meal-item/meal-item.module';
 import { UploadModule } from './modules/upload/upload.module';
 import { CustomerMealItemModule } from './modules/customer-meal-item/customer-meal-item.module';
@@ -90,6 +91,7 @@ import { StudentCardModule } from './modules/student-card/student-card.module';
     StockTakeModule,
     StockTransferModule,
     MomoModule,
+    ZaloCheckoutModule,
     MealItemModule,
     UploadModule,
     CustomerMealItemModule,

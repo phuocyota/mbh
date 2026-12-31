@@ -69,3 +69,4 @@ export * from './kitchen-operation.entity';
 export * from './product-recipe.entity';
 export * from './auto-debit.entity';
 export * from './vending-machine.entity';
+export * from './zalo-account-link.entity';
