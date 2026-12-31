@@ -17,15 +17,23 @@ import { FinanceService } from './finance.service';
 import { CreateFundDto } from './dto/create-fund.dto';
 import { CreateMoneyVoucherDto } from './dto/create-money-voucher.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { Roles } from '../../common/decorator/roles.decorator';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import {
+  STAFF_ROLES,
+  FINANCE_APPROVER_ROLES,
+} from '../../common/enum/user-type.enum';
+import { assertBranchAccess } from '../../common/guard/branch-access';
 
 @ApiTags('Finance')
 @ApiBearerAuth()
 @Controller('finance')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(...STAFF_ROLES)
 export class FinanceController {
   constructor(private financeService: FinanceService) {}
 
   @Get('funds')
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all funds' })
   @ApiQuery({ name: 'branchId', required: false })
   findFunds(
@@ -42,13 +50,15 @@ export class FinanceController {
   }
 
   @Post('funds')
+  @Roles(...FINANCE_APPROVER_ROLES)
   @ApiOperation({ summary: 'Create fund' })
-  createFund(@Body() dto: CreateFundDto) {
+  createFund(@Req() req: any, @Body() dto: CreateFundDto) {
+    dto.branchId ??= req.user.branchId ?? undefined;
+    assertBranchAccess(req.user, dto.branchId);
     return this.financeService.createFund(dto);
   }
 
   @Get('money-vouchers')
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all money vouchers' })
   @ApiQuery({ name: 'branchId', required: false })
   @ApiQuery({ name: 'from', required: false })
@@ -74,7 +84,6 @@ export class FinanceController {
   }
 
   @Get('summary')
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get income/expense summary by branch' })
   @ApiQuery({ name: 'from', required: false })
   @ApiQuery({ name: 'to', required: false })
@@ -100,7 +109,6 @@ export class FinanceController {
   }
 
   @Post('receipts')
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Create receipt voucher' })
   createReceipt(
     @Body() dto: Omit<CreateMoneyVoucherDto, 'type'>,
@@ -113,7 +121,6 @@ export class FinanceController {
   }
 
   @Post('payments')
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Create payment voucher' })
   createPayment(
     @Body() dto: Omit<CreateMoneyVoucherDto, 'type'>,
@@ -126,7 +133,6 @@ export class FinanceController {
   }
 
   @Get('receipts/received')
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all received receipts (PT)' })
   @ApiQuery({ name: 'branchId', required: false })
   findReceiptsReceived(
@@ -143,7 +149,6 @@ export class FinanceController {
   }
 
   @Get('receipts/paid')
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all paid receipts (PC)' })
   @ApiQuery({ name: 'branchId', required: false })
   findReceiptsPaid(
@@ -160,7 +165,6 @@ export class FinanceController {
   }
 
   @Get('transfers')
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all fund transfers (CQ)' })
   @ApiQuery({ name: 'branchId', required: false })
   findTransfers(
@@ -177,7 +181,6 @@ export class FinanceController {
   }
 
   @Get('details')
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all fund details' })
   @ApiQuery({ name: 'from', required: false })
   @ApiQuery({ name: 'to', required: false })

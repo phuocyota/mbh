@@ -29,15 +29,24 @@ import {
   PAYROLL_STATUS_VALUES,
 } from '../../common/constant/constant';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { Roles } from '../../common/decorator/roles.decorator';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import {
+  FINANCE_APPROVER_ROLES,
+  UserType,
+} from '../../common/enum/user-type.enum';
+import { assertBranchAccess } from '../../common/guard/branch-access';
 
 @ApiTags('Payrolls')
 @ApiBearerAuth()
 @Controller('payrolls')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(...FINANCE_APPROVER_ROLES)
 export class PayrollController {
   constructor(private payrollService: PayrollService) {}
 
   @Get()
-  @UseGuards(JwtAuthGuard)
+  @Roles(...FINANCE_APPROVER_ROLES, UserType.SUPERVISOR)
   @ApiOperation({ summary: 'Get all payrolls with optional filters' })
   @ApiQuery({
     name: 'status',
@@ -69,6 +78,7 @@ export class PayrollController {
   }
 
   @Get(':id')
+  @Roles(...FINANCE_APPROVER_ROLES, UserType.SUPERVISOR)
   @ApiOperation({ summary: 'Get payroll by ID' })
   @ApiParam({ name: 'id', description: 'Payroll ID' })
   @ApiResponse({
@@ -77,7 +87,11 @@ export class PayrollController {
     type: PayrollDto,
   })
   @ApiResponse({ status: 404, description: 'Payroll not found' })
-  async findOne(@Param('id') id: string) {
+  async findOne(@Req() req: any, @Param('id') id: string) {
+    assertBranchAccess(
+      req.user,
+      (await this.payrollService.findOne(id)).branchId,
+    );
     return this.payrollService.findOne(id);
   }
 
@@ -89,7 +103,9 @@ export class PayrollController {
     description: 'Payroll created',
     type: PayrollDto,
   })
-  async create(@Body() createDto: CreatePayrollDto) {
+  async create(@Req() req: any, @Body() createDto: CreatePayrollDto) {
+    createDto.branchId ??= req.user.branchId ?? undefined;
+    assertBranchAccess(req.user, createDto.branchId);
     const code = await this.payrollService.generateCode();
     const totalSalary = createDto.totalSalary || 0;
     const paid = createDto.paid || 0;
@@ -99,7 +115,7 @@ export class PayrollController {
     if (status) {
       payload.status = status;
     }
-    return this.payrollService.create(payload, { userId: 'system' } as any);
+    return this.payrollService.create(payload, req.user);
   }
 
   @Put(':id')
@@ -111,7 +127,16 @@ export class PayrollController {
     type: PayrollDto,
   })
   @ApiResponse({ status: 404, description: 'Payroll not found' })
-  async update(@Param('id') id: string, @Body() updateDto: UpdatePayrollDto) {
+  async update(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() updateDto: UpdatePayrollDto,
+  ) {
+    assertBranchAccess(
+      req.user,
+      (await this.payrollService.findOne(id)).branchId,
+    );
+    if (updateDto.branchId) assertBranchAccess(req.user, updateDto.branchId);
     // Recalculate remaining if totalSalary or paid is updated
     if (updateDto.totalSalary !== undefined || updateDto.paid !== undefined) {
       const existing = await this.payrollService.findOne(id);
@@ -122,9 +147,7 @@ export class PayrollController {
     if (updateDto.status) {
       updateDto.status = updateDto.status.toUpperCase();
     }
-    return this.payrollService.update(id, updateDto, {
-      userId: 'system',
-    } as any);
+    return this.payrollService.update(id, updateDto, req.user);
   }
 
   @Delete(':id')
@@ -133,7 +156,11 @@ export class PayrollController {
   @ApiParam({ name: 'id', description: 'Payroll ID' })
   @ApiResponse({ status: 204, description: 'Payroll deleted' })
   @ApiResponse({ status: 404, description: 'Payroll not found' })
-  async delete(@Param('id') id: string): Promise<void> {
-    await this.payrollService.delete(id, { userId: 'system' } as any);
+  async delete(@Req() req: any, @Param('id') id: string): Promise<void> {
+    assertBranchAccess(
+      req.user,
+      (await this.payrollService.findOne(id)).branchId,
+    );
+    await this.payrollService.delete(id, req.user);
   }
 }

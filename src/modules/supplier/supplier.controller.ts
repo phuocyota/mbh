@@ -25,15 +25,24 @@ import { CreateSupplierDto } from './dto/create-supplier.dto';
 import { UpdateSupplierDto } from './dto/update-supplier.dto';
 import { SupplierDto } from './dto/supplier.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import type { JwtPayload } from '../../common/interface/jwt-payload.interface';
+import { Roles } from '../../common/decorator/roles.decorator';
+import { RolesGuard } from '../../common/guard/roles.guard';
+import {
+  STAFF_ROLES,
+  FINANCE_APPROVER_ROLES,
+} from '../../common/enum/user-type.enum';
+import { assertBranchAccess } from '../../common/guard/branch-access';
 
 @ApiTags('Suppliers')
 @ApiBearerAuth()
 @Controller('suppliers')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(...STAFF_ROLES)
 export class SupplierController {
   constructor(private supplierService: SupplierService) {}
 
   @Get()
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get all suppliers with optional filters' })
   @ApiQuery({
     name: 'status',
@@ -79,12 +88,11 @@ export class SupplierController {
     type: SupplierDto,
   })
   @ApiResponse({ status: 404, description: 'Supplier not found' })
-  async findOne(@Param('id') id: string) {
-    return this.supplierService.findOne(id);
+  async findOne(@Req() req: any, @Param('id') id: string) {
+    return this.findReadable(req.user, id);
   }
 
   @Post()
-  @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create new supplier' })
   @ApiResponse({
@@ -108,7 +116,7 @@ export class SupplierController {
     delete (mappedData as any).cccd;
     delete (mappedData as any).company;
 
-    return this.supplierService.create(mappedData, { userId: 'system' } as any);
+    return this.supplierService.create(mappedData, req.user);
   }
 
   @Put(':id')
@@ -120,7 +128,16 @@ export class SupplierController {
     type: SupplierDto,
   })
   @ApiResponse({ status: 404, description: 'Supplier not found' })
-  async update(@Param('id') id: string, @Body() updateDto: UpdateSupplierDto) {
+  async update(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() updateDto: UpdateSupplierDto,
+  ) {
+    assertBranchAccess(
+      req.user,
+      (await this.supplierService.findOne(id)).branchId,
+    );
+    if (updateDto.branchId) assertBranchAccess(req.user, updateDto.branchId);
     const mappedData = {
       ...updateDto,
     };
@@ -137,26 +154,37 @@ export class SupplierController {
       delete (mappedData as any).company;
     }
 
-    return this.supplierService.update(id, mappedData, {
-      userId: 'system',
-    } as any);
+    return this.supplierService.update(id, mappedData, req.user);
   }
 
   @Delete(':id')
+  @Roles(...FINANCE_APPROVER_ROLES)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete supplier' })
   @ApiParam({ name: 'id', description: 'Supplier ID' })
   @ApiResponse({ status: 204, description: 'Supplier deleted' })
   @ApiResponse({ status: 404, description: 'Supplier not found' })
-  async delete(@Param('id') id: string): Promise<void> {
-    await this.supplierService.delete(id, { userId: 'system' } as any);
+  async delete(@Req() req: any, @Param('id') id: string): Promise<void> {
+    assertBranchAccess(
+      req.user,
+      (await this.supplierService.findOne(id)).branchId,
+    );
+    await this.supplierService.delete(id, req.user);
   }
 
   @Get(':id/debts')
   @ApiOperation({ summary: 'Get supplier debt history' })
   @ApiParam({ name: 'id', description: 'Supplier ID' })
   @ApiResponse({ status: 200, description: 'Supplier debt history' })
-  async getDebts(@Param('id') id: string) {
+  async getDebts(@Req() req: any, @Param('id') id: string) {
+    await this.findReadable(req.user, id);
     return this.supplierService.getDebts(id);
+  }
+
+  /** Nhà cung cấp chưa gán chi nhánh thì mọi nhân viên xem được. */
+  private async findReadable(actor: JwtPayload, id: string) {
+    const supplier = await this.supplierService.findOne(id);
+    if (supplier.branchId) assertBranchAccess(actor, supplier.branchId);
+    return supplier;
   }
 }
