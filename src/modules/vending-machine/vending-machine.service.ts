@@ -76,15 +76,20 @@ export class VendingMachineService {
   async create(actor: JwtPayload, dto: CreateVendingMachineDto) {
     resolveStockBranch(actor, dto.branchId);
     await this.assertBranch(this.machines.manager, dto.branchId);
-    const machine = await this.saveMachine(
+    const machine = await runInTransaction(
       this.machines.manager,
-      this.machines.create({
-        ...dto,
-        status: dto.status ?? 'ACTIVE',
-        secretHash: dto.secret ? hashSecret(dto.secret) : null,
-        createdBy: actor.userId,
-        updatedBy: actor.userId,
-      }),
+      async (manager) =>
+        this.saveMachine(
+          manager,
+          this.machines.create({
+            ...dto,
+            code: dto.code ?? (await this.nextCode(manager)),
+            status: dto.status ?? 'ACTIVE',
+            secretHash: dto.secret ? hashSecret(dto.secret) : null,
+            createdBy: actor.userId,
+            updatedBy: actor.userId,
+          }),
+        ),
     );
     return this.findOne(actor, machine.id);
   }
@@ -167,6 +172,18 @@ export class VendingMachineService {
       },
     );
     return { code, secret };
+  }
+
+  /** VM001, VM002... Khóa đến hết transaction để hai máy không nhận cùng mã. */
+  private async nextCode(manager: EntityManager) {
+    await manager.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended('vending-machine-code',0))`,
+    );
+    const [{ next }] = await manager.query<{ next: number }[]>(
+      `SELECT COALESCE(MAX(substring(code from 3)::int), 0) + 1 AS next
+       FROM vending_machines WHERE code ~ '^VM[0-9]{1,9}$'`,
+    );
+    return `VM${String(next).padStart(3, '0')}`;
   }
 
   /** Khóa dòng máy để hai người lưu cùng lúc không ghi chồng nửa chừng. */

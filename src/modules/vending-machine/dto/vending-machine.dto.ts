@@ -38,12 +38,16 @@ export class VendingMachineQueryDto extends PaginationRequestDto {
 }
 
 export class CreateVendingMachineDto {
-  @ApiProperty({ example: 'VM001' })
+  @ApiPropertyOptional({
+    example: 'VM001',
+    description: 'Bỏ trống thì hệ thống tự sinh VM001, VM002...',
+  })
+  @IsOptional()
   @Trim()
   @IsString()
   @IsNotEmpty({ message: 'Mã máy không được để trống' })
   @MaxLength(50)
-  code: string;
+  code?: string;
 
   @ApiProperty({ example: 'Máy bán hàng sảnh A' })
   @Trim()

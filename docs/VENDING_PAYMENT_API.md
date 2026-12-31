@@ -133,7 +133,6 @@ Mọi API cần `Authorization: Bearer <token>` của `ADMIN` hoặc `MANAGER`. 
 
 ```json
 {
-  "code": "VM001",
   "name": "Máy sảnh A",
   "branchId": "<uuid>",
   "location": "Sảnh A",
@@ -141,6 +140,7 @@ Mọi API cần `Authorization: Bearer <token>` của `ADMIN` hoặc `MANAGER`. 
 }
 ```
 
+- **Mã máy do hệ thống tự sinh** (`VM001`, `VM002`...) và trả về ở `data.code`. Hiện mã này cho người dùng vì máy cần nó cho header `X-Machine-Code`. Vẫn gửi được `code` nếu muốn tự đặt.
 - `secret`: 16 đến 128 ký tự, không dấu và không khoảng trắng. Nên tạo ngẫu nhiên thay vì tự đặt.
 - API **không trả lại khóa**, nên màn hình phải cho sao chép trước khi lưu.
 - Bỏ trống `secret` thì máy chưa thanh toán được cho đến khi cấp khóa ở bước 2.
