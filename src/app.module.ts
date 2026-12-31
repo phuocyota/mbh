@@ -48,6 +48,7 @@ import { VietinBankModule } from './modules/vietinbank/vietinbank.module';
 import { KitchenModule } from './modules/kitchen/kitchen.module';
 import { StockTraceModule } from './modules/stock-trace/stock-trace.module';
 import { VendingMachineModule } from './modules/vending-machine/vending-machine.module';
+import { StudentCardModule } from './modules/student-card/student-card.module';
 
 @Module({
   imports: [
@@ -97,6 +98,7 @@ import { VendingMachineModule } from './modules/vending-machine/vending-machine.
     KitchenModule,
     StockTraceModule,
     VendingMachineModule,
+    StudentCardModule,
   ],
   controllers: [AppController],
   providers: [
