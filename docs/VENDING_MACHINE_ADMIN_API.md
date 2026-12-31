@@ -3,7 +3,7 @@
 Quản lý máy, kệ và khay. **Chưa gồm điều khiển cơ học**: phần này sẽ nối webhook riêng cho từng máy.
 
 - Mọi API cần `Authorization: Bearer <token>`. Kết quả nằm trong `data`.
-- Xem: `ADMIN`, `MANAGER`, `SUPERVISOR`. Thêm, sửa, xóa: `ADMIN`, `MANAGER`.
+- Xem: `ADMIN`, `MANAGER`, `SUPERVISOR`. Thêm, xóa, chuyển chi nhánh: chỉ `ADMIN`. Sửa thông tin, lưu kệ và khay: `ADMIN`, `MANAGER`.
 - `ADMIN` dùng được mọi chi nhánh, vai trò khác chỉ dùng được chi nhánh trong token.
 - Số lượng trong khay do người vận hành nhập, **không trừ hay cộng tồn kho chi nhánh**.
 

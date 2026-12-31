@@ -73,4 +73,51 @@ describe('Customer branch filtering', () => {
       );
     },
   );
+
+  describe('student branch', () => {
+    const branches: Record<string, any> = {
+      'branch-a': { id: 'branch-a', name: 'Căn tin A' },
+      'branch-school': { id: 'branch-school', name: 'Trường B' },
+    };
+    const studentInfo = (branchId: string | null) => {
+      const qb: any = {
+        where: () => qb,
+        getOne: async () => branches['branch-school'],
+      };
+      const service = new CustomerService(
+        {} as any,
+        {} as any,
+        {} as any,
+        {
+          findOne: async () => ({ name: '3A', school: { name: 'Trường B' } }),
+        } as any,
+        {
+          findOneBy: async ({ id }: { id: string }) => branches[id] ?? null,
+          createQueryBuilder: () => qb,
+        } as any,
+      );
+      jest
+        .spyOn(service, 'findByUserIdWithStudentAndWallet')
+        .mockResolvedValue({
+          branchId,
+          studentProfile: { classId: 'class-1' },
+        } as any);
+      return service.getStudentInfoByUserId('student-user');
+    };
+
+    it('uses the branch assigned to the customer', async () => {
+      expect(await studentInfo('branch-a')).toMatchObject({
+        branchId: 'branch-a',
+        branchName: 'Căn tin A',
+        school: 'Trường B',
+      });
+    });
+
+    it('falls back to the branch named after the school', async () => {
+      expect(await studentInfo(null)).toMatchObject({
+        branchId: 'branch-school',
+        branchName: 'Trường B',
+      });
+    });
+  });
 });
